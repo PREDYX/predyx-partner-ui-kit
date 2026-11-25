@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Predyx UI kit demo</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --page-bg: #f3f5f8;
+        --page-text: #121722;
+        --page-muted: #5b6475;
+        --page-border: #dfe3ea;
+        --page-surface: #ffffff;
+      }
+      :root[data-theme='dark'] {
+        color-scheme: dark;
+        --page-bg: #0b0e13;
+        --page-text: #e8ecf3;
+        --page-muted: #9aa4b5;
+        --page-border: #2c3441;
+        --page-surface: #161b24;
+      }
+      /* The "Brand" preset shows theming with plain CSS custom properties. */
+      :root[data-brand='1'] predyx-markets,
+      :root[data-brand='1'] predyx-market,
+      :root[data-brand='1'] predyx-portfolio {
+        --predyx-color-primary: #d9480f;
+        --predyx-color-focus: #d9480f;
+        --predyx-radius: 4px;
+        --predyx-font-family: Georgia, 'Times New Roman', serif;
+        --predyx-chart-1: #d9480f;
+        --predyx-chart-2: #1864ab;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: var(--page-bg);
+        color: var(--page-text);
+        font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+      }
+      .top {
+        position: sticky;
+        top: 0;
+        z-index: 2;
+        background: var(--page-surface);
+        border-bottom: 1px solid var(--page-border);
+      }
+      .bar {
+        max-width: 1200px;
+        margin: 0 auto;
+        padding: 10px 16px;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 12px 20px;
+        align-items: center;
+      }
+      .brand {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        font-weight: 750;
+        font-size: 1.1em;
+        text-decoration: none;
+        color: inherit;
+      }
+      nav {
+        display: flex;
+        gap: 4px;
+      }
+      nav a {
+        padding: 6px 12px;
+        border-radius: 8px;
+        color: var(--page-muted);
+        text-decoration: none;
+        font-weight: 600;
+      }
+      nav a[aria-current='page'] {
+        background: var(--page-bg);
+        color: var(--page-text);
+      }
+      .settings {
+        margin-left: auto;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px 12px;
+        align-items: center;
+        font-size: 0.88em;
+        color: var(--page-muted);
+      }
+      .settings label {
+        display: inline-flex;
+        gap: 6px;
+        align-items: center;
+      }
+      .settings select,
+      .settings button {
+        font: inherit;
+        padding: 4px 6px;
+        border-radius: 6px;
+        border: 1px solid var(--page-border);
+        background: var(--page-surface);
+        color: var(--page-text);
+      }
+      main {
+        max-width: 1200px;
+        margin: 0 auto;
+        padding: 20px 16px 120px;
+      }
+      .back {
+        display: inline-block;
+        margin-bottom: 12px;
+        color: var(--page-muted);
+      }
+      .note {
+        font-size: 0.85em;
+        color: var(--page-muted);
+        margin: 0 0 16px;
+      }
+      #log {
+        position: fixed;
+        right: 12px;
+        bottom: 12px;
+        width: min(380px, calc(100vw - 24px));
+        max-height: 30vh;
+        overflow: auto;
+        background: var(--page-surface);
+        border: 1px solid var(--page-border);
+        border-radius: 10px;
+        font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+        box-shadow: 0 6px 24px rgb(0 0 0 / 0.12);
+      }
+      #log summary {
+        padding: 8px 10px;
+        cursor: pointer;
+        font-weight: 600;
+        font-family: system-ui, sans-serif;
+      }
+      #log ol {
+        margin: 0;
+        padding: 0 10px 8px 28px;
+      }
+      [hidden] {
+        display: none !important;
+      }
+    </style>
+  </head>
+  <body>
+    <header class="top">
+      <div class="bar">
+        <a class="brand" href="#/"><svg width="26" height="26" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#2952e3" /><path d="M9 21l5-6 4 4 5-8" stroke="#fff" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round" /></svg>Acme Play</a>
+        <nav aria-label="Main">
+          <a href="#/" data-nav="markets">Markets</a>
+          <a href="#/portfolio" data-nav="portfolio">Portfolio</a>
+        </nav>
+        <div class="settings" role="group" aria-label="Demo settings">
+          <label>Language <select id="lang"><option value="en">English</option><option value="tr">Türkçe</option></select></label>
+          <label>Unit
+            <select id="unit">
+              <option value="sat">sats</option>
+              <option value="mana">MANA (10 sats)</option>
+              <option value="usd">USD (rate function)</option>
+            </select>
+          </label>
+          <label>Theme
+            <select id="theme">
+              <option value="light">Light</option>
+              <option value="dark">Dark</option>
+              <option value="brand">Brand (CSS vars)</option>
+              <option value="object">Theme object</option>
+            </select>
+          </label>
+          <label><input type="checkbox" id="signed" checked /> Signed in</label>
+        </div>
+      </div>
+    </header>
+    <main>
+      <p class="note">Test mode: the SDK's <code>createHandler</code> with <code>createTestBridge()</code> behind <code>/predyx</code>, a local stand-in for the public price stream. No Predyx services, no real money.</p>
+      <section id="view-markets">
+        <predyx-markets href="#/market/{id}">
+          <svg slot="logo" width="28" height="28" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#2952e3" /><path d="M9 21l5-6 4 4 5-8" stroke="#fff" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round" /></svg>
+        </predyx-markets>
+      </section>
+      <section id="view-market" hidden>
+        <a class="back" href="#/">← Markets</a>
+        <predyx-market></predyx-market>
+      </section>
+      <section id="view-portfolio" hidden>
+        <predyx-portfolio market-href="#/market/{id}"></predyx-portfolio>
+      </section>
+    </main>
+    <details id="log">
+      <summary>Events (<span id="log-count">0</span>)</summary>
+      <ol id="log-list"></ol>
+    </details>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

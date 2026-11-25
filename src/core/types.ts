@@ -1,0 +1,170 @@
+/**
+ * Shapes of the answers the SDK handler (`createHandler`) sends to the browser. They mirror the
+ * bridge contract (partner-gecis/03-partner-api.md); test/sdk-compat.test.ts checks that they stay
+ * assignable to the SDK's own types. Sat amounts are strings, prices are 0..1 numbers.
+ */
+export type Sats = string;
+
+export type MarketStatus = 'pending' | 'open' | 'paused' | 'closed' | 'resolved';
+
+export interface Outcome {
+  outcomeId: string;
+  noOutcomeId?: string;
+  title: string;
+  imageUrl: string | null;
+  frozen: boolean;
+}
+
+export interface Market {
+  marketId: string;
+  title: string;
+  description: string | null;
+  imageUrl: string | null;
+  categories: string[];
+  type: 'binary' | 'multiple';
+  pricing: 'lmsr' | 'clob' | 'hybrid';
+  status: MarketStatus;
+  endTime: string | null;
+  createdAt: string;
+  outcomes: Outcome[];
+  winningOutcomeId: string | null;
+  volumeSats: Sats;
+  traderCount: number;
+  fees: { buyBps: number; sellBps: number; winBps: number; limitBuyBps: number; limitSellBps: number };
+}
+
+export interface MarketPage {
+  markets: Market[];
+  nextCursor: string | null;
+}
+
+export interface OutcomePrice {
+  outcomeId: string;
+  price: number | null;
+  noOutcomeId?: string;
+  noPrice?: number | null;
+}
+
+export interface Prices {
+  marketId: string;
+  outcomes: OutcomePrice[];
+  updatedAt: string | null;
+}
+
+export type ChartPeriod = '15m' | '1d' | '1w' | '1m' | '1y' | 'all';
+
+export interface ChartPoint {
+  outcomeId: string;
+  /** Unix seconds. */
+  time: number;
+  price: number;
+  open?: number;
+  high?: number;
+  low?: number;
+  close?: number;
+}
+
+export interface Chart {
+  marketId: string;
+  period: ChartPeriod;
+  points: ChartPoint[];
+}
+
+export interface BookLevel {
+  price: number;
+  shares: number;
+}
+
+export interface OrderBook {
+  marketId: string;
+  outcomeId: string;
+  bids: BookLevel[];
+  asks: BookLevel[];
+  sequence: number | string;
+}
+
+export interface Me {
+  externalUserId: string;
+  displayName: string | null;
+  status: 'ACTIVE' | 'FROZEN';
+  availableSats: Sats;
+  lockedSats: Sats;
+  createdAt: string;
+}
+
+export interface Position {
+  marketId: string;
+  outcomeId: string | null;
+  shares: number;
+  costBasisSats?: Sats | null;
+  averagePrice?: number | null;
+  boughtSats?: Sats | null;
+  soldSats?: Sats | null;
+  marketResolved?: boolean;
+  lastTradeAt?: string | null;
+}
+
+export interface PositionPage {
+  positions: Position[];
+  page?: number;
+  limit?: number;
+  total?: number;
+  hasMore?: boolean;
+}
+
+export interface Order {
+  orderId: string;
+  status: string;
+  type: 'market' | 'limit' | 'stop';
+  side: 'buy' | 'sell';
+  marketId: string;
+  outcomeId: string | null;
+  shares: number | null;
+  amountSats: Sats | null;
+  price: number | null;
+  stopPrice: number | null;
+  stopType?: 'limit' | 'market' | null;
+  timeInForce?: string | null;
+  filledShares: number | null;
+  averagePrice: number | null;
+  proceedsSats: Sats | null;
+  rejection: { code: string; message: string } | null;
+  createdAt: string | null;
+}
+
+export interface TradeAccepted {
+  accepted: boolean;
+  order: Partial<Order> & { orderId?: string; status?: string };
+}
+
+export interface CancelResult {
+  orderId: string;
+  cancelled: boolean;
+  refundSats: Sats | null;
+}
+
+/** Market order (`POST /trades`). The handler fills in the user. */
+export type TradeInput =
+  | { marketId: string; outcomeId: string; side: 'buy'; amountSats: Sats; maxSlippageBps?: number }
+  | { marketId: string; outcomeId: string; side: 'sell'; shares: number; maxSlippageBps?: number };
+
+export type TimeInForce = 'gtc' | 'ioc' | 'fok' | 'gtd';
+
+/** Limit / stop order (`POST /orders`). */
+export interface OrderInput {
+  marketId: string;
+  outcomeId: string;
+  side: 'buy' | 'sell';
+  type: 'limit' | 'stop';
+  shares: number;
+  price?: number;
+  stopPrice?: number;
+  stopType?: 'limit' | 'market';
+  timeInForce?: TimeInForce;
+  expiresAt?: string;
+  postOnly?: boolean;
+}
+
+/** Order statuses that can still be cancelled. Core statuses are lower-cased by the bridge. */
+const FINAL = new Set(['filled', 'cancelled', 'canceled', 'rejected', 'expired', 'failed', 'settled', 'completed']);
+export const isOpenOrder = (o: Pick<Order, 'status' | 'type'>): boolean => o.type !== 'market' && !FINAL.has(o.status.toLowerCase());

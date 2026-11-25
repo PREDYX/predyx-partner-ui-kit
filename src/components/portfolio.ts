@@ -1,0 +1,428 @@
+import { css, html, nothing } from 'lit';
+import { KitError } from '../core/api.js';
+import type { StringKey } from '../core/i18n.js';
+import { isOpenOrder, type Market, type Me, type Order, type Position, type Prices } from '../core/types.js';
+import { Unit } from '../core/units.js';
+import { primitives, tokens } from '../styles/shared.js';
+import { define, KitElement, pool, type Load } from './base.js';
+
+type Tab = 'positions' | 'orders';
+
+interface Data {
+  me: Me;
+  positions: Position[];
+  orders: Order[];
+  markets: Map<string, Market>;
+  prices: Map<string, Prices>;
+  /** Not every market's orders could be read (see `maxOrderMarkets`). */
+  ordersPartial: boolean;
+}
+
+/**
+ * `<predyx-portfolio>`: balance, open positions with current value, and open limit / stop orders
+ * with cancel.
+ *
+ * Attributes: `tab` (positions | orders), `market-href` (link template such as `/markets/{id}`),
+ * `max-order-markets` (how many markets are checked for open orders, default 30).
+ * Events: `predyx-market-select` { marketId, market }, `predyx-order-cancelled` { orderId,
+ * refundSats }, `predyx-auth-required`.
+ * Slots: `logo`, `actions`.
+ */
+export class PredyxPortfolio extends KitElement {
+  static override properties = {
+    tab: { type: String, reflect: true },
+    marketHref: { type: String, attribute: 'market-href' },
+    maxOrderMarkets: { type: Number, attribute: 'max-order-markets' },
+    data: { state: true },
+    confirming: { state: true },
+    cancelling: { state: true },
+    announcement: { state: true },
+  };
+
+  declare tab: Tab;
+  declare marketHref: string | undefined;
+  declare maxOrderMarkets: number;
+  declare data: Load<Data | null>;
+  declare confirming: string | null;
+  declare cancelling: string | null;
+  declare announcement: { ok: boolean; text: string } | null;
+  private seq = 0;
+  private timer: ReturnType<typeof setTimeout> | null = null;
+  private readonly onPlaced = () => {
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = setTimeout(() => void this.load(true), 900);
+  };
+
+  constructor() {
+    super();
+    this.tab = 'positions';
+    this.maxOrderMarkets = 30;
+    this.data = { state: 'idle' };
+    this.confirming = null;
+    this.cancelling = null;
+    this.announcement = null;
+  }
+
+  static override styles = [
+    tokens,
+    primitives,
+    css`
+      header {
+        display: flex;
+        align-items: center;
+        gap: var(--p-space);
+        margin-bottom: calc(var(--p-space) * 2);
+      }
+      header h2 {
+        flex: 1;
+      }
+      ::slotted([slot='logo']) {
+        max-height: 32px;
+        width: auto;
+      }
+      .stats {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: var(--p-space);
+        margin-bottom: calc(var(--p-space) * 2);
+      }
+      @container (max-width: 520px) {
+        .stats {
+          grid-template-columns: 1fr;
+        }
+      }
+      .stat {
+        display: grid;
+        gap: 2px;
+      }
+      .stat b {
+        font-size: 1.2em;
+        font-variant-numeric: tabular-nums;
+      }
+      [role='tablist'] {
+        max-width: 360px;
+        margin-bottom: calc(var(--p-space) * 1.5);
+      }
+      .count {
+        margin-left: 6px;
+        font-size: 0.85em;
+        opacity: 0.8;
+      }
+      .link {
+        all: unset;
+        cursor: pointer;
+        font-weight: 600;
+        overflow-wrap: anywhere;
+        color: inherit;
+        text-decoration: none;
+      }
+      .link:hover {
+        text-decoration: underline;
+      }
+      .link:focus-visible {
+        outline: 2px solid var(--p-focus);
+        outline-offset: 2px;
+        border-radius: 2px;
+      }
+      .confirm {
+        display: inline-flex;
+        gap: 6px;
+        align-items: center;
+        flex-wrap: wrap;
+        justify-content: flex-end;
+      }
+      .table-wrap {
+        overflow-x: auto;
+      }
+      @container (max-width: 640px) {
+        table,
+        thead,
+        tbody,
+        tr,
+        td {
+          display: block;
+        }
+        thead {
+          position: absolute;
+          width: 1px;
+          height: 1px;
+          overflow: hidden;
+          clip: rect(0, 0, 0, 0);
+        }
+        tr {
+          border: 1px solid var(--p-border);
+          border-radius: var(--p-radius-sm);
+          padding: var(--p-space);
+          margin-bottom: var(--p-space);
+        }
+        td {
+          border: 0;
+          display: flex;
+          justify-content: space-between;
+          gap: var(--p-space);
+          padding: 3px 0;
+          text-align: right;
+        }
+        td.r {
+          text-align: right;
+        }
+        td::before {
+          content: attr(data-label);
+          color: var(--p-muted);
+          font-size: 0.85em;
+          text-align: left;
+        }
+        td.first {
+          text-align: left;
+        }
+        td.first::before {
+          display: none;
+        }
+      }
+    `,
+  ];
+
+  override connectedCallback(): void {
+    super.connectedCallback();
+    document.addEventListener('predyx-order-placed', this.onPlaced);
+    void this.load();
+  }
+
+  override disconnectedCallback(): void {
+    super.disconnectedCallback();
+    document.removeEventListener('predyx-order-placed', this.onPlaced);
+    if (this.timer) clearTimeout(this.timer);
+  }
+
+  protected override onKitChanged(): void {
+    super.onKitChanged();
+    void this.load();
+  }
+
+  /** Reloads balance, positions and orders. `quiet` keeps the current view while loading. */
+  async load(quiet = false): Promise<void> {
+    const seq = ++this.seq;
+    if (!quiet || this.data.state !== 'ready') this.data = { state: 'loading' };
+    const api = this.kit.api;
+    try {
+      const [me, pos, list] = await Promise.all([
+        api.me(),
+        api.positions({ status: 'open', limit: 100 }),
+        api.markets({ status: 'all', limit: 200 }).catch(() => ({ markets: [] as Market[], nextCursor: null })),
+      ]);
+      const markets = new Map((list.markets ?? []).map((m) => [m.marketId, m]));
+      const positions = (pos.positions ?? []).filter((p) => Number(p.shares) > 0);
+      // Markets the list did not include (older pages) are read one by one.
+      const missing = [...new Set(positions.map((p) => p.marketId))].filter((id) => !markets.has(id));
+      for (const r of await pool(missing, 4, (id) => api.market(id))) if (r.status === 'fulfilled') markets.set(r.value.marketId, r.value);
+      const priceIds = [...new Set(positions.map((p) => p.marketId))].filter((id) => markets.get(id)?.status !== 'resolved');
+      const prices = new Map<string, Prices>();
+      for (const r of await pool(priceIds, 4, (id) => api.prices(id))) if (r.status === 'fulfilled') prices.set(r.value.marketId, r.value);
+      // Orders can only be read per market: positions' markets first, then other open markets.
+      const orderIds = [...new Set([...positions.map((p) => p.marketId), ...[...markets.values()].filter((m) => m.status === 'open').map((m) => m.marketId)])];
+      const checked = orderIds.slice(0, Math.max(1, this.maxOrderMarkets));
+      const orders: Order[] = [];
+      for (const r of await pool(checked, 4, (id) => api.orders(id))) if (r.status === 'fulfilled') orders.push(...(r.value.orders ?? []).filter(isOpenOrder));
+      orders.sort((a, b) => new Date(b.createdAt ?? 0).getTime() - new Date(a.createdAt ?? 0).getTime());
+      if (seq !== this.seq) return;
+      this.data = { state: 'ready', data: { me, positions, orders, markets, prices, ordersPartial: orderIds.length > checked.length } };
+    } catch (error) {
+      if (seq !== this.seq) return;
+      if (error instanceof KitError && error.isAuth) {
+        this.data = { state: 'ready', data: null };
+        this.emit('auth-required', {});
+      } else this.data = { state: 'error', error };
+    }
+  }
+
+  private async cancel(o: Order): Promise<void> {
+    this.cancelling = o.orderId;
+    this.announcement = null;
+    try {
+      const r = await this.kit.api.cancel(o.orderId);
+      this.announcement = {
+        ok: true,
+        text: r.refundSats && r.refundSats !== '0' ? this.t('portfolio.cancelledRefund', { amount: this.money(r.refundSats) }) : this.t('portfolio.cancelled'),
+      };
+      this.emit('order-cancelled', { orderId: o.orderId, refundSats: r.refundSats ?? null });
+      await this.load(true);
+    } catch (error) {
+      this.announcement = { ok: false, text: this.errorText(error) };
+    } finally {
+      this.cancelling = null;
+      this.confirming = null;
+    }
+  }
+
+  private outcomeTitle(m: Market | undefined, outcomeId: string | null): string {
+    if (!m || !outcomeId) return '—';
+    const o = m.outcomes.find((x) => x.outcomeId === outcomeId);
+    if (o) return m.type === 'multiple' && o.noOutcomeId ? `${o.title} · ${this.t('common.yes')}` : o.title;
+    const n = m.outcomes.find((x) => x.noOutcomeId === outcomeId);
+    return n ? `${n.title} · ${this.t('common.no')}` : '—';
+  }
+
+  private priceFor(d: Data, marketId: string, outcomeId: string | null): number | null {
+    const m = d.markets.get(marketId);
+    if (m?.status === 'resolved') return m.winningOutcomeId === outcomeId ? 1 : 0;
+    const prices = d.prices.get(marketId);
+    if (!prices || !outcomeId) return null;
+    const row = prices.outcomes.find((o) => o.outcomeId === outcomeId);
+    if (row) return row.price;
+    const no = prices.outcomes.find((o) => o.noOutcomeId === outcomeId);
+    return no ? (no.noPrice ?? (no.price !== null ? 1 - no.price : null)) : null;
+  }
+
+  private marketLink(m: Market | undefined, marketId: string) {
+    const title = m?.title ?? marketId;
+    const select = (e: Event) => {
+      if (m && !this.emit('market-select', { marketId, market: m }, true)) e.preventDefault();
+    };
+    if (this.marketHref) return html`<a class="link" href=${this.marketHref.replace('{id}', encodeURIComponent(marketId))} @click=${select}>${title}</a>`;
+    return html`<button type="button" class="link" @click=${select}>${title}</button>`;
+  }
+
+  override render() {
+    return html`<section part="root" aria-labelledby="h" aria-busy=${this.data.state === 'loading' ? 'true' : 'false'}>
+      <header>
+        <slot name="logo"></slot>
+        <h2 id="h">${this.t('portfolio.title')}</h2>
+        <slot name="actions"></slot>
+        <button class="btn sm" type="button" @click=${() => void this.load(true)} ?disabled=${this.data.state === 'loading'}>${this.t('portfolio.refresh')}</button>
+      </header>
+      ${this.renderBody()}
+    </section>`;
+  }
+
+  private renderBody() {
+    if (this.data.state === 'idle' || this.data.state === 'loading') {
+      return html`<div class="stats" aria-hidden="true">${[0, 1, 2].map(() => html`<div class="skeleton" style="height:64px"></div>`)}</div>
+        <div class="skeleton" style="height:180px" aria-hidden="true"></div>
+        <span class="sr-only" role="status">${this.t('common.loading')}</span>`;
+    }
+    if (this.data.state === 'error') return this.renderError(this.data.error, () => void this.load());
+    const d = this.data.data;
+    if (!d) return html`<div class="state" part="signed-out"><p>${this.t('portfolio.signIn')}</p></div>`;
+    let value = 0n;
+    for (const p of d.positions) value += Unit.sharesValueSats(Number(p.shares), this.priceFor(d, p.marketId, p.outcomeId) ?? 0);
+    const tabs: Tab[] = ['positions', 'orders'];
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft' && e.key !== 'Home' && e.key !== 'End') return;
+      e.preventDefault();
+      const i = tabs.indexOf(this.tab);
+      const next = e.key === 'Home' ? 0 : e.key === 'End' ? tabs.length - 1 : (i + (e.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length;
+      this.tab = tabs[next]!;
+      void this.updateComplete.then(() => (this.renderRoot as ShadowRoot).querySelector<HTMLElement>(`#tab-${this.tab}`)?.focus());
+    };
+    return html`
+      ${d.me.status === 'FROZEN' ? html`<p class="notice error" style="margin-bottom:12px">${this.t('portfolio.frozen')}</p>` : nothing}
+      <div class="stats" part="balance">
+        <div class="card stat"><span class="label">${this.t('portfolio.available')}</span><b>${this.money(d.me.availableSats)}</b></div>
+        <div class="card stat"><span class="label">${this.t('portfolio.locked')}</span><b>${this.money(d.me.lockedSats)}</b></div>
+        <div class="card stat"><span class="label">${this.t('portfolio.positionsValue')}</span><b>${this.money(value)}</b></div>
+      </div>
+      <div class="tabs" role="tablist" aria-label=${this.t('portfolio.title')} @keydown=${onKey}>
+        ${tabs.map(
+          (tb) => html`<button
+            type="button"
+            role="tab"
+            id="tab-${tb}"
+            aria-selected=${this.tab === tb ? 'true' : 'false'}
+            aria-controls="panel-${tb}"
+            tabindex=${this.tab === tb ? '0' : '-1'}
+            @click=${() => (this.tab = tb)}
+          >
+            ${this.t(`portfolio.${tb}` as StringKey)}<span class="count">${tb === 'positions' ? d.positions.length : d.orders.length}</span>
+          </button>`,
+        )}
+      </div>
+      <div role="status" aria-live="polite">${this.announcement ? html`<p class="notice ${this.announcement.ok ? 'ok' : 'error'}" style="margin-bottom:12px">${this.announcement.text}</p>` : nothing}</div>
+      <div role="tabpanel" id="panel-${this.tab}" aria-labelledby="tab-${this.tab}" tabindex="0">${this.tab === 'positions' ? this.renderPositions(d) : this.renderOrders(d)}</div>
+    `;
+  }
+
+  private renderPositions(d: Data) {
+    if (!d.positions.length) return html`<div class="state" part="empty"><p>${this.t('portfolio.noPositions')}</p></div>`;
+    return html`<div class="table-wrap"><table part="positions">
+      <thead>
+        <tr>
+          <th>${this.t('portfolio.market')}</th><th>${this.t('portfolio.outcome')}</th><th class="r">${this.t('portfolio.shares')}</th>
+          <th class="r">${this.t('portfolio.avgPrice')}</th><th class="r">${this.t('portfolio.price')}</th><th class="r">${this.t('portfolio.value')}</th><th class="r">${this.t('portfolio.pnl')}</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${d.positions.map((p) => {
+          const m = d.markets.get(p.marketId);
+          const shares = Number(p.shares);
+          const price = this.priceFor(d, p.marketId, p.outcomeId);
+          const value = Unit.sharesValueSats(shares, price ?? 0);
+          const cost = p.costBasisSats ? BigInt(p.costBasisSats) : null;
+          // Average price: from the cost basis when given (1 share pays 1 sat), else the field.
+          const avg = cost !== null && shares > 0 ? Number(cost) / shares : typeof p.averagePrice === 'number' && p.averagePrice <= 1 ? p.averagePrice : null;
+          const pnl = cost !== null && price !== null ? value - cost : null;
+          return html`<tr>
+            <td class="first">${this.marketLink(m, p.marketId)} ${m?.status === 'resolved' ? html`<span class="badge resolved">${this.t('portfolio.resolved')}</span>` : nothing}</td>
+            <td data-label=${this.t('portfolio.outcome')}>${this.outcomeTitle(m, p.outcomeId)}</td>
+            <td class="r num" data-label=${this.t('portfolio.shares')}>${this.shares(shares)}</td>
+            <td class="r num" data-label=${this.t('portfolio.avgPrice')}>${this.price(avg)}</td>
+            <td class="r num" data-label=${this.t('portfolio.price')}>${this.price(price)}</td>
+            <td class="r num" data-label=${this.t('portfolio.value')}>${price === null ? '—' : this.money(value)}</td>
+            <td class="r num ${pnl === null ? '' : pnl >= 0n ? 'pos' : 'neg'}" data-label=${this.t('portfolio.pnl')}>${pnl === null ? '—' : this.money(pnl, { signed: true })}</td>
+          </tr>`;
+        })}
+      </tbody>
+    </table></div>`;
+  }
+
+  private renderOrders(d: Data) {
+    const partial = d.ordersPartial ? html`<p class="hint" style="margin-top:8px">${this.t('portfolio.ordersPartial')}</p>` : nothing;
+    if (!d.orders.length) return html`<div class="state" part="empty"><p>${this.t('portfolio.noOrders')}</p></div>${partial}`;
+    const typeLabel = (o: Order) =>
+      o.type === 'limit' ? this.t('trade.type.limit') : o.type === 'stop' ? (o.stopType === 'market' || (o.price === null && o.stopPrice !== null) ? this.t('trade.type.stopMarket') : this.t('trade.type.stopLimit')) : this.t('trade.type.market');
+    return html`<div class="table-wrap"><table part="orders">
+        <thead>
+          <tr>
+            <th>${this.t('portfolio.market')}</th><th>${this.t('portfolio.outcome')}</th><th>${this.t('portfolio.side')}</th><th>${this.t('portfolio.type')}</th>
+            <th class="r">${this.t('portfolio.shares')}</th><th class="r">${this.t('portfolio.price')}</th><th>${this.t('portfolio.created')}</th><th class="r"><span class="sr-only">${this.t('portfolio.cancel')}</span></th>
+          </tr>
+        </thead>
+        <tbody>
+          ${d.orders.map((o) => {
+            const m = d.markets.get(o.marketId);
+            const busy = this.cancelling === o.orderId;
+            const priceText = [o.stopPrice !== null && o.stopPrice !== undefined ? `${this.t('trade.stopPrice').replace(/\s*\(%\)/, '')} ${this.price(o.stopPrice)}` : '', o.price !== null ? this.price(o.price) : ''].filter(Boolean).join(' → ');
+            return html`<tr>
+              <td class="first">${this.marketLink(m, o.marketId)}</td>
+              <td data-label=${this.t('portfolio.outcome')}>${this.outcomeTitle(m, o.outcomeId)}</td>
+              <td data-label=${this.t('portfolio.side')} class=${o.side === 'buy' ? 'pos' : 'neg'}>${this.t(o.side === 'buy' ? 'trade.buy' : 'trade.sell')}</td>
+              <td data-label=${this.t('portfolio.type')}>${typeLabel(o)}</td>
+              <td class="r num" data-label=${this.t('portfolio.shares')}>${o.filledShares ? `${this.shares(o.filledShares)} / ` : ''}${this.shares(o.shares)}</td>
+              <td class="r num" data-label=${this.t('portfolio.price')}>${priceText || '—'}</td>
+              <td data-label=${this.t('portfolio.created')}>${this.date(o.createdAt, true)}</td>
+              <td class="r">
+                ${this.confirming === o.orderId
+                  ? html`<span class="confirm" role="group" aria-label=${this.t('portfolio.cancelConfirm')}>
+                      <span class="small">${this.t('portfolio.cancelConfirm')}</span>
+                      <button class="btn sm danger" type="button" ?disabled=${busy} @click=${() => void this.cancel(o)}>${this.t('common.yes')}</button>
+                      <button class="btn sm" type="button" ?disabled=${busy} @click=${() => (this.confirming = null)}>${this.t('common.no')}</button>
+                    </span>`
+                  : html`<button class="btn sm" type="button" aria-label="${this.t('portfolio.cancel')}: ${m?.title ?? ''} ${this.outcomeTitle(m, o.outcomeId)}" @click=${() => {
+                      this.confirming = o.orderId;
+                      void this.updateComplete.then(() => (this.renderRoot as ShadowRoot).querySelector<HTMLElement>('.confirm .danger')?.focus());
+                    }}>${this.t('portfolio.cancel')}</button>`}
+              </td>
+            </tr>`;
+          })}
+        </tbody>
+      </table></div>
+      ${partial}`;
+  }
+}
+
+define('predyx-portfolio', PredyxPortfolio);
+
+declare global {
+  interface HTMLElementTagNameMap {
+    'predyx-portfolio': PredyxPortfolio;
+  }
+}

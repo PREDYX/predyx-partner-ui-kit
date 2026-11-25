@@ -1,0 +1,178 @@
+import { html, LitElement, nothing, type PropertyDeclarations, type PropertyValues, type TemplateResult } from 'lit';
+import { KitError } from '../core/api.js';
+import { getKit, onKitChange, type Kit } from '../core/config.js';
+import { formatDate, formatMoney, formatPrice, formatRelative, formatShares, type MoneyOptions } from '../core/format.js';
+import type { StringKey } from '../core/i18n.js';
+import { modeOf, parseTheme, themeVars, type ThemeInput } from '../core/theme.js';
+import type { MarketStatus } from '../core/types.js';
+
+/** Loading state of one piece of data. */
+export type Load<T> = { state: 'idle' } | { state: 'loading'; data?: T } | { state: 'ready'; data: T } | { state: 'error'; error: unknown; data?: T };
+
+/**
+ * Base for every kit element: shared settings, strings, money formatting in the display unit,
+ * theming, and `predyx-*` events (bubbling, composed, so they reach the partner's page).
+ */
+export class KitElement extends LitElement {
+  static override properties: PropertyDeclarations = {
+    locale: { type: String },
+    theme: {
+      // Attribute: "light" | "dark" | "auto" | JSON. Property: the same or a theme object.
+      converter: { fromAttribute: (v: string | null) => parseTheme(v) },
+    },
+  };
+
+  declare locale: string | undefined;
+  declare theme: ThemeInput | null | undefined;
+
+  protected kit: Kit = getKit();
+  private offKit: (() => void) | null = null;
+  private appliedVars: string[] = [];
+  /** Set when the unit's rate source failed; money shows a placeholder. */
+  protected unitError = false;
+
+  override connectedCallback(): void {
+    super.connectedCallback();
+    this.kit = getKit();
+    this.offKit = onKitChange((k) => {
+      this.kit = k;
+      this.unitError = false;
+      this.onKitChanged();
+    });
+    void this.refreshUnit();
+  }
+
+  override disconnectedCallback(): void {
+    super.disconnectedCallback();
+    this.offKit?.();
+    this.offKit = null;
+  }
+
+  /** Settings changed (configure() called again). Default: re-read the rate and re-render. */
+  protected onKitChanged(): void {
+    void this.refreshUnit();
+    this.requestUpdate();
+  }
+
+  /** Reads the display unit's rate through the SDK (instant for fixed rates). */
+  protected async refreshUnit(): Promise<boolean> {
+    try {
+      await this.kit.unit.refresh();
+      this.unitError = false;
+      this.requestUpdate();
+      return true;
+    } catch {
+      this.unitError = true;
+      this.requestUpdate();
+      return false;
+    }
+  }
+
+  protected override willUpdate(changed: PropertyValues): void {
+    super.willUpdate(changed);
+    const theme = this.theme ?? this.kit.theme;
+    const mode = modeOf(theme);
+    if (this.getAttribute('data-mode') !== mode) this.setAttribute('data-mode', mode);
+    for (const name of this.appliedVars) this.style.removeProperty(name);
+    this.appliedVars = [];
+    if (theme && typeof theme === 'object') {
+      for (const [name, value] of Object.entries(themeVars(theme))) {
+        this.style.setProperty(name, value);
+        this.appliedVars.push(name);
+      }
+    }
+  }
+
+  // ------------------------------------------------------------------ helpers for subclasses
+
+  protected get loc(): string {
+    return this.locale || this.kit.locale;
+  }
+
+  protected t(key: StringKey, vars?: Record<string, string | number>): string {
+    return this.kit.i18n.t(this.loc, key, vars);
+  }
+
+  /** Sats in the partner's display unit. "…" until the rate is known. */
+  protected money(sats: bigint | string | number | null | undefined, o: MoneyOptions = {}): string {
+    if (sats === null || sats === undefined || sats === '') return '—';
+    if (!this.kit.unit.ready) return this.unitError ? '—' : '…';
+    try {
+      return formatMoney(sats, this.kit.unit, this.loc, { satsLabel: this.t('common.sats'), ...o });
+    } catch {
+      return '—';
+    }
+  }
+
+  protected price(p: number | null | undefined): string {
+    return formatPrice(p, this.loc);
+  }
+
+  protected shares(n: number | null | undefined): string {
+    return formatShares(n, this.loc);
+  }
+
+  protected date(iso: string | null | undefined, withTime = false): string {
+    return formatDate(iso, this.loc, withTime);
+  }
+
+  protected relative(iso: string | null | undefined): string {
+    return formatRelative(iso, this.loc);
+  }
+
+  protected statusLabel(s: MarketStatus): string {
+    return this.t(`status.${s}` as StringKey);
+  }
+
+  /** Dispatches `predyx-<name>`; returns false if a listener called preventDefault(). */
+  protected emit<T>(name: string, detail: T, cancelable = false): boolean {
+    return this.dispatchEvent(new CustomEvent(`predyx-${name}`, { detail, bubbles: true, composed: true, cancelable }));
+  }
+
+  protected errorText(err: unknown): string {
+    if (err instanceof KitError) {
+      if (err.isAuth) return this.t('error.signIn');
+      if (err.code === 'timeout') return this.t('error.timeout');
+      if (err.isNetwork) return this.t('error.network');
+      if (err.status === 429 || err.code === 'rate_limited') return this.t('error.rateLimited');
+      if (err.status === 404) return this.t('error.notFound');
+      if (err.code === 'SUB_USER_FROZEN') return this.t('trade.frozenUser');
+      if (err.code === 'INSUFFICIENT_BALANCE') return this.t('trade.v.balance');
+      if (err.serverMessage) return err.serverMessage;
+    }
+    return this.t('error.generic');
+  }
+
+  protected renderError(err: unknown, retry?: () => void): TemplateResult {
+    return html`<div class="state" role="alert">
+      <p>${this.errorText(err)}</p>
+      ${retry ? html`<button class="btn sm" @click=${retry}>${this.t('common.retry')}</button>` : nothing}
+    </div>`;
+  }
+
+  protected renderStatus(s: MarketStatus): TemplateResult {
+    return html`<span class="badge ${s}" part="status"><span class="dot" aria-hidden="true"></span>${this.statusLabel(s)}</span>`;
+  }
+}
+
+/** Runs `fn` over items with at most `n` at a time. */
+export async function pool<T, R>(items: readonly T[], n: number, fn: (item: T) => Promise<R>): Promise<Array<PromiseSettledResult<R>>> {
+  const out: Array<PromiseSettledResult<R>> = new Array(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next++;
+      try {
+        out[i] = { status: 'fulfilled', value: await fn(items[i]!) };
+      } catch (reason) {
+        out[i] = { status: 'rejected', reason };
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(n, items.length) }, worker));
+  return out;
+}
+
+export function define(name: string, ctor: CustomElementConstructor): void {
+  if (typeof customElements !== 'undefined' && !customElements.get(name)) customElements.define(name, ctor);
+}
