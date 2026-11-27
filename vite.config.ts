@@ -10,22 +10,27 @@ const sdkRoot = fileURLToPath(new URL('../partner-sdk', import.meta.url));
 
 export default defineConfig(({ mode }) => {
   const bundle = mode === 'bundle';
+  // The component book (npm run book) inlines one classic-script build, so its page also works
+  // when opened straight from disk.
+  const book = mode === 'book';
   return {
     resolve: { alias: [{ find: /^@predyx\/partner-sdk$/, replacement: sdkDisplayUnit }] },
     server: { fs: { allow: [projectRoot, sdkRoot] } },
     build: {
       target: 'es2022',
-      emptyOutDir: !bundle,
-      sourcemap: true,
+      emptyOutDir: !bundle && !book,
+      outDir: book ? 'dist/book' : 'dist',
+      sourcemap: !book,
       lib: {
         entry: fileURLToPath(new URL('src/index.ts', import.meta.url)),
-        formats: ['es'],
-        fileName: () => (bundle ? 'predyx-ui-kit.bundle.js' : 'predyx-ui-kit.js'),
+        formats: [book ? 'iife' : 'es'],
+        name: 'PredyxKit',
+        fileName: () => (book ? 'kit.iife.js' : bundle ? 'predyx-ui-kit.bundle.js' : 'predyx-ui-kit.js'),
       },
       rollupOptions: {
-        // The ES build leaves Lit to the partner's bundler; the bundle build inlines everything
-        // for a plain <script type="module"> tag.
-        external: bundle ? [] : [/^lit($|\/)/, /^@lit\//],
+        // The ES build leaves Lit to the partner's bundler; the bundle and book builds inline
+        // everything for a plain script tag.
+        external: bundle || book ? [] : [/^lit($|\/)/, /^@lit\//],
       },
     },
     test: {

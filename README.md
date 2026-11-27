@@ -1,13 +1,21 @@
 # @predyx/partner-ui-kit
 
-Ready-made Web Components for Predyx partner sites: market list, market page with live chart and order book, trade panel, portfolio.
+Ready-made Web Components for Predyx partner sites: market lists and cards, market page with live chart and order book, trade panel, orders, portfolio, balance, categories, transactions.
 
 ```html
-<predyx-markets></predyx-markets>
-<predyx-market market-id="…"></predyx-market>
+<predyx-markets></predyx-markets>                 <!-- list, strip or featured; card variants -->
+<predyx-market-card market-id="…" variant="quick"></predyx-market-card>
+<predyx-market market-id="…"></predyx-market>     <!-- chart, order book, trade panel -->
 <predyx-trade market-id="…"></predyx-trade>
+<predyx-orders market-id="…"></predyx-orders>
 <predyx-portfolio></predyx-portfolio>
+<predyx-portfolio-summary></predyx-portfolio-summary>
+<predyx-balance></predyx-balance>
+<predyx-categories></predyx-categories>
+<predyx-transactions></predyx-transactions>
 ```
+
+**Component book:** `docs/book/index.html` shows every component in each variant and state (loading, empty, error, signed out, disabled), in the light and dark theme, with its markup and the theming tokens. Open it straight from disk; it runs the real components on sample data. Rebuild it with `npm run book` (also writes `dist/book/index.html`).
 
 ## How it connects
 
@@ -29,7 +37,7 @@ import { configure } from '@predyx/partner-ui-kit';
 
 configure({
   baseUrl: '/predyx', // where you mounted the handler
-  locale: 'tr',
+  locale: 'en-GB', // number and date formats; strings are English unless you add your own
   unit: { code: 'USD', decimals: 2, symbol: '$', satsPerUnit: async () => myRate() },
   stream: { publishableKey: 'pub_…', io }, // url defaults to https://stream.predyx.com
 });
@@ -62,6 +70,12 @@ Every component reads CSS custom properties, so a site can theme the kit with pl
 }
 ```
 
+Every component also takes `base-url` (its own backend route instead of the kit-wide one), `locale` and `theme`.
+
+`<predyx-transactions>` reads `GET <baseUrl>/me/transactions`, which the SDK handler does not have yet: serve it from your backend with `client.users.transactions(userId, { limit })`.
+
+Strings are English. To show another language, pass your own strings: `configure({ locale: 'de', strings: { de: { 'trade.buy': '…' } } })` (keys as in `en`).
+
 Amounts on the wire are whole sats as strings. `unit` controls what users see (sats, your coin, a currency); conversion uses the SDK's `DisplayUnit` rules (always rounded down).
 
 ## Development
@@ -70,5 +84,6 @@ Amounts on the wire are whole sats as strings. `unit` controls what users see (s
 npm test          # vitest (core + one component smoke test)
 npm run typecheck
 npm run build     # dist/predyx-ui-kit.js (Lit external) + dist/predyx-ui-kit.bundle.js (all-in-one)
+npm run book      # component book: dist/book/index.html and docs/book/index.html
 npm run dev       # demo page with a fake backend and a local stream; no Predyx servers, no real money
 ```

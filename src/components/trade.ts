@@ -245,11 +245,11 @@ export class PredyxTrade extends KitElement {
     if (!id) return;
     this.loaded = { state: 'loading' };
     try {
-      const m = await this.kit.api.market(id);
+      const m = await this.api.market(id);
       if (id !== this.marketId) return;
       this.loaded = { state: 'ready', data: m };
       this.ensureOutcome();
-      this.ownPrices = await this.kit.api.prices(id).catch(() => null);
+      this.ownPrices = await this.api.prices(id).catch(() => null);
       this.unsubscribe?.();
       if (!this.livePrices) this.unsubscribe = this.kit.feed.subscribe(id, (p) => (this.ownPrices = p));
     } catch (error) {
@@ -261,7 +261,7 @@ export class PredyxTrade extends KitElement {
   async loadAccount(): Promise<void> {
     if (this.me.state !== 'ready') this.me = { state: 'loading' };
     try {
-      const [me, pos] = await Promise.all([this.kit.api.me(), this.kit.api.positions({ status: 'open', limit: 100 }).catch(() => ({ positions: [] }))]);
+      const [me, pos] = await Promise.all([this.api.me(), this.api.positions({ status: 'open', limit: 100 }).catch(() => ({ positions: [] }))]);
       const held = new Map<string, number>();
       for (const p of pos.positions ?? []) if (p.outcomeId) held.set(`${p.marketId}|${p.outcomeId}`, (held.get(`${p.marketId}|${p.outcomeId}`) ?? 0) + Number(p.shares || 0));
       this.held = held;
@@ -422,7 +422,7 @@ export class PredyxTrade extends KitElement {
       const fingerprint = JSON.stringify(request);
       if (!this.pending || this.pending.fingerprint !== fingerprint) this.pending = { key: newIdempotencyKey(), fingerprint };
       const key = this.pending.key;
-      const result = this.kind === 'market' ? await this.kit.api.trade(request as TradeInput, key) : await this.kit.api.order(request as OrderInput, key);
+      const result = this.kind === 'market' ? await this.api.trade(request as TradeInput, key) : await this.api.order(request as OrderInput, key);
       this.pending = null;
       const status = String(result.order?.status ?? '').toLowerCase();
       if (status === 'rejected' || result.accepted === false) {

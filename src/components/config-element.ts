@@ -7,7 +7,7 @@ import { define } from './base.js';
 /**
  * `<predyx-config>`: configuration without JavaScript, for sites that only paste HTML.
  *
- *   <predyx-config base-url="/predyx" locale="tr" unit-code="MANA" unit-rate="10"
+ *   <predyx-config base-url="/predyx" locale="en-GB" unit-code="MANA" unit-rate="10"
  *                  publishable-key="pub_…" theme='{"primary":"#ff6a00"}'></predyx-config>
  *
  * Attributes: base-url, locale, unit-code, unit-rate (sats per unit), unit-decimals,

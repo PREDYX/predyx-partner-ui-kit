@@ -6,7 +6,7 @@ import { Unit } from '../src/core/units.ts';
 describe('formatDecimal', () => {
   it('groups and uses the locale separators, exactly for big numbers', () => {
     expect(formatDecimal('1234567.5', 'en', { minDecimals: 2 })).toBe('1,234,567.50');
-    expect(formatDecimal('1234567.5', 'tr', { minDecimals: 2 })).toBe('1.234.567,50');
+    expect(formatDecimal('1234567.5', 'de', { minDecimals: 2 })).toBe('1.234.567,50');
     expect(formatDecimal('123456789012345678901234', 'en')).toBe('123,456,789,012,345,678,901,234');
   });
   it('cuts towards zero and keeps the sign, but never shows −0', () => {
@@ -20,7 +20,7 @@ describe('formatMoney', () => {
   it('sats', () => {
     const u = new Unit();
     expect(formatMoney('1234', u, 'en')).toBe('1,234 sats');
-    expect(formatMoney(1234n, u, 'tr', { satsLabel: 'sat' })).toBe('1.234 sat');
+    expect(formatMoney(1234n, u, 'de', { satsLabel: 'sat' })).toBe('1.234 sat');
     expect(formatMoney('250', u, 'en', { signed: true })).toBe('+250 sats');
     expect(formatMoney('0', u, 'en', { signed: true })).toBe('0 sats');
     expect(formatMoney('-250', u, 'en', { signed: true })).toBe('−250 sats');
@@ -83,12 +83,12 @@ describe('prices, shares, dates', () => {
     expect(formatPrice(0.004, 'en')).toBe('0.4%');
     expect(formatPrice(0.995, 'en')).toBe('99.5%');
     expect(formatPrice(null, 'en')).toBe('—');
-    expect(formatPrice(0.5, 'tr')).toBe('%50');
+    expect(formatPrice(0.5, 'de')).toMatch(/^50\s%$/);
   });
   it('formatPrice in cents (share price)', () => {
     expect(formatPrice(0.623, 'en', 'cents')).toBe('62¢');
     expect(formatPrice(0.004, 'en', 'cents')).toBe('0.4¢');
-    expect(formatPrice(0.995, 'tr', 'cents')).toBe('99,5¢');
+    expect(formatPrice(0.995, 'de', 'cents')).toBe('99,5¢');
     expect(formatPrice(1, 'en', 'cents')).toBe('100¢');
     expect(formatPrice(null, 'en', 'cents')).toBe('—');
     expect(formatPrice(0.623, 'en', 'percent')).toBe('62%');

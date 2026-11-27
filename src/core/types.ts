@@ -1,6 +1,6 @@
 /**
  * Shapes of the answers the SDK handler (`createHandler`) sends to the browser. They mirror the
- * bridge contract (partner-gecis/03-partner-api.md); test/sdk-compat.test.ts checks that they stay
+ * bridge contract (the partner API specification); test/sdk-compat.test.ts checks that they stay
  * assignable to the SDK's own types. Sat amounts are strings, prices are 0..1 numbers.
  */
 export type Sats = string;
@@ -141,6 +141,22 @@ export interface CancelResult {
   orderId: string;
   cancelled: boolean;
   refundSats: Sats | null;
+}
+
+/** One money movement of the user (allocation, trade, payout…). Shapes vary by backend; amounts are signed sats. */
+export interface Transaction {
+  transactionId?: string;
+  type: string;
+  amountSats: Sats;
+  marketId?: string | null;
+  outcomeId?: string | null;
+  orderId?: string | null;
+  createdAt: string;
+}
+
+export interface TransactionPage {
+  transactions: Transaction[];
+  nextCursor?: string | null;
 }
 
 /** Market order (`POST /trades`). The handler fills in the user. */

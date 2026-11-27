@@ -28,7 +28,8 @@ const saved = (() => {
     return {};
   }
 })();
-const state = { lang: saved.lang ?? 'en', unit: saved.unit ?? 'sat', theme: saved.theme ?? 'light' };
+// Strings are English; the locale only changes number and date formats.
+const state = { lang: ['en', 'en-GB', 'de'].includes(saved.lang ?? '') ? saved.lang! : 'en', unit: saved.unit ?? 'sat', theme: saved.theme ?? 'light' };
 
 function apply(): void {
   try {

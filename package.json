@@ -30,6 +30,7 @@
     "dev": "node demo/server.ts",
     "build": "npm run typecheck && vite build && vite build --mode bundle && tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
+    "book": "vite build --mode book && node scripts/book.ts",
     "test": "vitest run",
     "test:watch": "vitest"
   },

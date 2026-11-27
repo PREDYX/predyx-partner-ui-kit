@@ -82,7 +82,7 @@ export class PredyxPortfolio extends KitElement {
       }
       .stats {
         display: grid;
-        grid-template-columns: repeat(3, minmax(0, 1fr));
+        grid-template-columns: repeat(4, minmax(0, 1fr));
         gap: var(--p-space);
         margin-bottom: calc(var(--p-space) * 2);
       }
@@ -203,7 +203,7 @@ export class PredyxPortfolio extends KitElement {
   async load(quiet = false): Promise<void> {
     const seq = ++this.seq;
     if (!quiet || this.data.state !== 'ready') this.data = { state: 'loading' };
-    const api = this.kit.api;
+    const api = this.api;
     try {
       const [me, pos, list] = await Promise.all([
         api.me(),
@@ -239,7 +239,7 @@ export class PredyxPortfolio extends KitElement {
     this.cancelling = o.orderId;
     this.announcement = null;
     try {
-      const r = await this.kit.api.cancel(o.orderId);
+      const r = await this.api.cancel(o.orderId);
       this.announcement = {
         ok: true,
         text: r.refundSats && r.refundSats !== '0' ? this.t('portfolio.cancelledRefund', { amount: this.money(r.refundSats) }) : this.t('portfolio.cancelled'),
@@ -304,7 +304,13 @@ export class PredyxPortfolio extends KitElement {
     const d = this.data.data;
     if (!d) return html`<div class="state" part="signed-out"><p>${this.t('portfolio.signIn')}</p></div>`;
     let value = 0n;
-    for (const p of d.positions) value += Unit.sharesValueSats(Number(p.shares), this.priceFor(d, p.marketId, p.outcomeId) ?? 0);
+    let cost = 0n;
+    for (const p of d.positions) {
+      const v = Unit.sharesValueSats(Number(p.shares), this.priceFor(d, p.marketId, p.outcomeId) ?? 0);
+      value += v;
+      if (p.costBasisSats) cost += BigInt(p.costBasisSats);
+    }
+    const pnl = value - cost;
     const tabs: Tab[] = ['positions', 'orders'];
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft' && e.key !== 'Home' && e.key !== 'End') return;
@@ -320,6 +326,7 @@ export class PredyxPortfolio extends KitElement {
         <div class="card stat"><span class="label">${this.t('portfolio.available')}</span><b>${this.money(d.me.availableSats)}</b></div>
         <div class="card stat"><span class="label">${this.t('portfolio.locked')}</span><b>${this.money(d.me.lockedSats)}</b></div>
         <div class="card stat"><span class="label">${this.t('portfolio.positionsValue')}</span><b>${this.money(value)}</b></div>
+        <div class="card stat"><span class="label">${this.t('portfolio.openPnl')}</span><b class=${pnl > 0n ? 'pos' : pnl < 0n ? 'neg' : ''}>${this.money(pnl, { signed: true })}</b></div>
       </div>
       <div class="tabs" role="tablist" aria-label=${this.t('portfolio.title')} @keydown=${onKey}>
         ${tabs.map(

@@ -1,5 +1,5 @@
 import { html, LitElement, nothing, type PropertyDeclarations, type PropertyValues, type TemplateResult } from 'lit';
-import { KitError } from '../core/api.js';
+import { KitError, type PredyxApi } from '../core/api.js';
 import { getKit, onKitChange, type Kit } from '../core/config.js';
 import { formatDate, formatMoney, formatPrice, formatRelative, formatShares, type MoneyOptions } from '../core/format.js';
 import type { StringKey } from '../core/i18n.js';
@@ -16,6 +16,7 @@ export type Load<T> = { state: 'idle' } | { state: 'loading'; data?: T } | { sta
 export class KitElement extends LitElement {
   static override properties: PropertyDeclarations = {
     locale: { type: String },
+    baseUrl: { type: String, attribute: 'base-url' },
     theme: {
       // Attribute: "light" | "dark" | "auto" | JSON. Property: the same or a theme object.
       converter: { fromAttribute: (v: string | null) => parseTheme(v) },
@@ -23,9 +24,12 @@ export class KitElement extends LitElement {
   };
 
   declare locale: string | undefined;
+  /** This element's own backend route, instead of the kit-wide `baseUrl` (rarely needed). */
+  declare baseUrl: string | undefined;
   declare theme: ThemeInput | null | undefined;
 
   protected kit: Kit = getKit();
+  private ownApi: PredyxApi | null = null;
   private offKit: (() => void) | null = null;
   private appliedVars: string[] = [];
   /** Set when the unit's rate source failed; money shows a placeholder. */
@@ -84,6 +88,17 @@ export class KitElement extends LitElement {
   }
 
   // ------------------------------------------------------------------ helpers for subclasses
+
+  /** The request layer: the kit's, or one for this element's `base-url`. */
+  protected get api(): PredyxApi {
+    if (!this.baseUrl) return this.kit.api;
+    if (!this.ownApi || this.ownApi.baseUrl !== this.baseUrl || this.ownApiOf !== this.kit.api) {
+      this.ownApi = this.kit.api.withBaseUrl(this.baseUrl);
+      this.ownApiOf = this.kit.api;
+    }
+    return this.ownApi;
+  }
+  private ownApiOf: PredyxApi | null = null;
 
   protected get loc(): string {
     return this.locale || this.kit.locale;
@@ -154,6 +169,9 @@ export class KitElement extends LitElement {
     return html`<span class="badge ${s}" part="status"><span class="dot" aria-hidden="true"></span>${this.statusLabel(s)}</span>`;
   }
 }
+
+/** "crypto" -> "Crypto" (category labels). */
+export const capitalize = (s: string): string => s.slice(0, 1).toLocaleUpperCase() + s.slice(1);
 
 /** Runs `fn` over items with at most `n` at a time. */
 export async function pool<T, R>(items: readonly T[], n: number, fn: (item: T) => Promise<R>): Promise<Array<PromiseSettledResult<R>>> {

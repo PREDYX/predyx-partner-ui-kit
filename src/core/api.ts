@@ -1,5 +1,6 @@
 import type {
   CancelResult,
+  TransactionPage,
   Chart,
   ChartPeriod,
   Market,
@@ -113,7 +114,17 @@ export class PredyxApi {
   trade = (input: TradeInput, idempotencyKey = newIdempotencyKey()) => this.send<TradeAccepted>('POST', '/trades', input, idempotencyKey);
   /** Limit or stop order. */
   order = (input: OrderInput, idempotencyKey = newIdempotencyKey()) => this.send<TradeAccepted>('POST', '/orders', input, idempotencyKey);
+  /**
+   * The signed-in user's transactions. Not in the SDK handler's route list yet: the partner serves
+   * `GET <baseUrl>/me/transactions` itself (with `client.users.transactions`).
+   */
+  transactions = (q: { limit?: number; cursor?: string | null } = {}) => this.get<TransactionPage>('/me/transactions', { limit: q.limit, cursor: q.cursor ?? undefined });
   cancel = (orderId: string) => this.send<CancelResult>('DELETE', `/orders/${enc(orderId)}`, undefined, newIdempotencyKey());
+
+  /** The same settings against another route (an element's own `base-url`). */
+  withBaseUrl(baseUrl: string): PredyxApi {
+    return new PredyxApi({ ...this.o, baseUrl });
+  }
 
   // ------------------------------------------------------------------ plumbing
 

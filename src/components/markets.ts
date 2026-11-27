@@ -1,8 +1,10 @@
 import { css, html, nothing } from 'lit';
 import type { StringKey } from '../core/i18n.js';
 import type { Market, Prices } from '../core/types.js';
-import { primitives, seriesColor, tokens } from '../styles/shared.js';
-import { define, KitElement, pool, type Load } from './base.js';
+import { primitives, tokens } from '../styles/shared.js';
+import { capitalize, define, KitElement, pool, type Load } from './base.js';
+import './market-card.js';
+import type { CardVariant } from './market-card.js';
 
 type Sort = 'volume' | 'ending' | 'newest';
 type StatusFilter = 'open' | 'resolved' | 'all';
@@ -18,7 +20,10 @@ export interface MarketSelectDetail {
  *
  * Attributes: `status` (open | resolved | all, default open), `sort` (volume | ending | newest),
  * `limit` (page size, default 50), `href` (link template such as `/markets/{id}`; without it
- * cards are buttons), `heading`, `no-search`, `no-filters`.
+ * cards are buttons), `heading`, `no-search`, `no-filters`, `no-header`, `layout` (grid | strip:
+ * one scrolling row), `card` (the `<predyx-market-card>` variant: default | quick | spark |
+ * featured), `type` (binary | multiple), `category` and `q` (start with this category / search),
+ * `max` (show at most this many), `more-href` (a "See all" link in the header).
  * Events: `predyx-market-select` { marketId, market } (cancelable: preventDefault stops a link).
  * Slots: `logo` (before the heading), `actions` (after it).
  */
@@ -31,8 +36,14 @@ export class PredyxMarkets extends KitElement {
     heading: { type: String },
     noSearch: { type: Boolean, attribute: 'no-search' },
     noFilters: { type: Boolean, attribute: 'no-filters' },
-    query: { state: true },
-    category: { state: true },
+    noHeader: { type: Boolean, attribute: 'no-header' },
+    layout: { type: String, reflect: true },
+    card: { type: String },
+    type: { type: String },
+    max: { type: Number },
+    moreHref: { type: String, attribute: 'more-href' },
+    query: { type: String, attribute: 'q' },
+    category: { type: String },
     list: { state: true },
     prices: { state: true },
     moreLoading: { state: true },
@@ -45,6 +56,12 @@ export class PredyxMarkets extends KitElement {
   declare heading: string | undefined;
   declare noSearch: boolean;
   declare noFilters: boolean;
+  declare noHeader: boolean;
+  declare layout: 'grid' | 'strip';
+  declare card: CardVariant;
+  declare type: 'binary' | 'multiple' | undefined;
+  declare max: number | undefined;
+  declare moreHref: string | undefined;
   declare query: string;
   declare category: string | null;
   declare list: Load<{ markets: Market[]; nextCursor: string | null }>;
@@ -59,6 +76,9 @@ export class PredyxMarkets extends KitElement {
     this.limit = 50;
     this.noSearch = false;
     this.noFilters = false;
+    this.noHeader = false;
+    this.layout = 'grid';
+    this.card = 'default';
     this.query = '';
     this.category = null;
     this.list = { state: 'idle' };
@@ -136,6 +156,33 @@ export class PredyxMarkets extends KitElement {
       }
       .tabs {
         min-width: 220px;
+      }
+      .see-all {
+        font-size: 0.88em;
+        color: var(--p-muted);
+        text-decoration: none;
+        white-space: nowrap;
+      }
+      .see-all:hover {
+        color: var(--p-text);
+      }
+      :host([layout='strip']) ul {
+        display: flex;
+        overflow-x: auto;
+        padding-bottom: 6px;
+        scroll-snap-type: x proximity;
+        scrollbar-width: thin;
+        scrollbar-color: var(--p-border) transparent;
+      }
+      :host([layout='strip']) li {
+        flex: 0 0 240px;
+        scroll-snap-align: start;
+      }
+      li {
+        min-width: 0;
+      }
+      ul.single {
+        grid-template-columns: 1fr !important;
       }
       ul {
         list-style: none;
@@ -289,7 +336,7 @@ export class PredyxMarkets extends KitElement {
     const seq = ++this.seq;
     this.list = { state: 'loading' };
     try {
-      const page = await this.kit.api.markets({ status: this.status, limit: this.limit });
+      const page = await this.api.markets({ status: this.status, limit: this.limit });
       if (seq !== this.seq) return;
       this.list = { state: 'ready', data: { markets: page.markets ?? [], nextCursor: page.nextCursor ?? null } };
       void this.loadPrices(page.markets ?? [], seq);
@@ -303,7 +350,7 @@ export class PredyxMarkets extends KitElement {
     const seq = this.seq;
     this.moreLoading = true;
     try {
-      const page = await this.kit.api.markets({ status: this.status, limit: this.limit, cursor: this.list.data.nextCursor });
+      const page = await this.api.markets({ status: this.status, limit: this.limit, cursor: this.list.data.nextCursor });
       if (seq !== this.seq || this.list.state !== 'ready') return;
       this.list = { state: 'ready', data: { markets: [...this.list.data.markets, ...(page.markets ?? [])], nextCursor: page.nextCursor ?? null } };
       void this.loadPrices(page.markets ?? [], seq);
@@ -317,7 +364,7 @@ export class PredyxMarkets extends KitElement {
   /** The list answer has no prices; read them per market, a few at a time. */
   private async loadPrices(markets: Market[], seq: number): Promise<void> {
     await pool(markets.filter((m) => m.status !== 'resolved'), 4, async (m) => {
-      const p = await this.kit.api.prices(m.marketId);
+      const p = await this.api.prices(m.marketId);
       if (seq !== this.seq) return;
       this.prices = new Map(this.prices).set(m.marketId, p);
     });
@@ -330,18 +377,14 @@ export class PredyxMarkets extends KitElement {
         // The status filter is also applied here, in case a backend ignores it.
         (this.status === 'all' || (this.status === 'resolved') === (m.status === 'resolved')) &&
         (!this.category || m.categories.includes(this.category)) &&
+        (!this.type || m.type === this.type) &&
         (!q || m.title.toLocaleLowerCase(this.loc).includes(q) || m.outcomes.some((o) => o.title.toLocaleLowerCase(this.loc).includes(q))),
     );
     const end = (m: Market) => (m.endTime ? new Date(m.endTime).getTime() : Infinity);
     if (this.sort === 'volume') out.sort((a, b) => (BigInt(b.volumeSats || '0') > BigInt(a.volumeSats || '0') ? 1 : BigInt(b.volumeSats || '0') < BigInt(a.volumeSats || '0') ? -1 : 0));
     else if (this.sort === 'ending') out.sort((a, b) => end(a) - end(b));
     else out.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-    return out;
-  }
-
-  private select(e: Event, m: Market): void {
-    const ok = this.emit<MarketSelectDetail>('market-select', { marketId: m.marketId, market: m }, true);
-    if (!ok) e.preventDefault();
+    return this.max ? out.slice(0, this.max) : out;
   }
 
   override render() {
@@ -350,12 +393,13 @@ export class PredyxMarkets extends KitElement {
     const shown = data ? this.visible(data.markets) : [];
     return html`
       <section part="root" aria-labelledby="h" aria-busy=${this.list.state === 'loading' ? 'true' : 'false'}>
-        <header>
+        ${this.noHeader ? nothing : html`<header>
           <div class="title">
             <slot name="logo"></slot>
             <h2 id="h">${this.heading ?? this.t('markets.title')}</h2>
-            ${data ? html`<span class="muted small" aria-live="polite">${this.t('markets.count', { n: shown.length })}</span>` : nothing}
+            ${data && !this.moreHref ? html`<span class="muted small" aria-live="polite">${this.t('markets.count', { n: shown.length })}</span>` : nothing}
             <slot name="actions"></slot>
+            ${this.moreHref ? html`<a class="see-all" part="see-all" href=${this.moreHref}>${this.t('markets.seeAll')} →</a>` : nothing}
           </div>
           ${this.noSearch && this.noFilters
             ? nothing
@@ -387,75 +431,47 @@ export class PredyxMarkets extends KitElement {
                 ${categories.length > 1
                   ? html`<div class="chips" role="group" aria-label=${this.t('markets.categories')}>
                       <button type="button" class="chip" aria-pressed=${this.category === null ? 'true' : 'false'} @click=${() => (this.category = null)}>${this.t('markets.allCategories')}</button>
-                      ${categories.map((c) => html`<button type="button" class="chip" aria-pressed=${this.category === c ? 'true' : 'false'} @click=${() => (this.category = this.category === c ? null : c)}>${c}</button>`)}
+                      ${categories.map((c) => html`<button type="button" class="chip" aria-pressed=${this.category === c ? 'true' : 'false'} @click=${() => (this.category = this.category === c ? null : c)}>${capitalize(c)}</button>`)}
                     </div>`
                   : nothing}
               </div>`}
-        </header>
+        </header>`}
         ${this.renderBody(data, shown)}
       </section>
     `;
   }
 
   private renderBody(data: { markets: Market[]; nextCursor: string | null } | null, shown: Market[]) {
+    const single = this.card === 'featured' || this.max === 1;
     if (this.list.state === 'loading' || this.list.state === 'idle') {
-      return html`<ul aria-hidden="true">${Array.from({ length: 6 }, () => html`<li><div class="skeleton sk"></div></li>`)}</ul><span class="sr-only" role="status">${this.t('common.loading')}</span>`;
+      const n = Math.min(this.max ?? 6, 6);
+      return html`<ul aria-hidden="true" class=${single ? 'single' : ''}>${Array.from({ length: n }, () => html`<li><div class="skeleton sk"></div></li>`)}</ul><span class="sr-only" role="status">${this.t('common.loading')}</span>`;
     }
     if (this.list.state === 'error') return this.renderError(this.list.error, () => void this.load());
     if (!data || data.markets.length === 0) return html`<div class="state" part="empty"><p>${this.t('markets.empty')}</p></div>`;
     if (shown.length === 0) return html`<div class="state" part="empty"><p>${this.t('markets.noMatch')}</p></div>`;
     return html`
-      <ul part="list">
-        ${shown.map((m) => html`<li>${this.renderCard(m)}</li>`)}
+      <ul part="list" class=${single ? 'single' : ''}>
+        ${shown.map(
+          (m) => html`<li>
+            <predyx-market-card
+              part="market"
+              exportparts="card: market-card, title: market-title"
+              .market=${m}
+              .prices=${this.prices.get(m.marketId)}
+              .variant=${this.card}
+              .href=${this.href}
+              .baseUrl=${this.baseUrl}
+              .locale=${this.locale}
+              .theme=${this.theme}
+            ></predyx-market-card>
+          </li>`,
+        )}
       </ul>
-      ${data.nextCursor && !this.query && !this.category
+      ${data.nextCursor && !this.query && !this.category && !this.max
         ? html`<div class="more"><button class="btn" ?disabled=${this.moreLoading} @click=${() => void this.loadMore()}>${this.moreLoading ? this.t('common.loading') : this.t('common.loadMore')}</button></div>`
         : nothing}
     `;
-  }
-
-  private renderCard(m: Market) {
-    const p = this.prices.get(m.marketId);
-    const priceOf = (id: string) => p?.outcomes.find((o) => o.outcomeId === id)?.price ?? null;
-    let outcomes = m.outcomes.map((o, i) => ({ o, i, price: priceOf(o.outcomeId) }));
-    if (m.type === 'multiple') outcomes = [...outcomes].sort((a, b) => (b.price ?? -1) - (a.price ?? -1));
-    const top = outcomes.slice(0, m.type === 'multiple' ? 3 : 2);
-    const rest = outcomes.length - top.length;
-    const ended = m.endTime && new Date(m.endTime).getTime() < Date.now();
-    const body = html`
-      <div class="m-head">
-        ${m.imageUrl ? html`<img class="m-img" src=${m.imageUrl} alt="" loading="lazy" />` : nothing}
-        <div class="row between wrap" style="align-items:start">
-          ${this.renderTitleLink(m)}
-          ${m.status !== 'open' ? this.renderStatus(m.status) : nothing}
-        </div>
-      </div>
-      <div class="oc">
-        ${top.map(
-          ({ o, i, price }) => html`<div class="oc-row">
-            <span class="oc-name ${m.winningOutcomeId === o.outcomeId ? 'win' : ''}">${o.title}</span>
-            <span class="num" style="font-weight:650">${m.status === 'resolved' ? (m.winningOutcomeId === o.outcomeId ? '✓' : '') : this.price(price)}</span>
-            ${m.status !== 'resolved' ? html`<span class="bar" aria-hidden="true"><span style="width:${Math.round((price ?? 0) * 100)}%;background:${seriesColor(i)}"></span></span>` : nothing}
-          </div>`,
-        )}
-        ${rest > 0 ? html`<span class="muted small">${this.t('markets.more', { n: rest })}</span>` : nothing}
-      </div>
-      <div class="meta">
-        <span>${this.t('markets.volume')}: <span class="num">${this.money(m.volumeSats, { compact: true })}</span></span>
-        <span>${this.t('markets.traders', { n: m.traderCount })}</span>
-        ${m.endTime ? html`<span>${this.t(ended ? 'markets.ended' : 'markets.ends', { when: this.relative(m.endTime) })}</span>` : nothing}
-      </div>
-    `;
-    return html`<article class="card m" part="market">${body}</article>`;
-  }
-
-  /** The title is the one interactive element; its ::after covers the card (one tab stop, short name). */
-  private renderTitleLink(m: Market) {
-    if (this.href) {
-      const url = this.href.replace('{id}', encodeURIComponent(m.marketId));
-      return html`<a class="m-title m-link" part="market-title" href=${url} @click=${(e: Event) => this.select(e, m)}>${m.title}</a>`;
-    }
-    return html`<button type="button" class="m-title m-link" part="market-title" @click=${(e: Event) => this.select(e, m)}>${m.title}</button>`;
   }
 }
 

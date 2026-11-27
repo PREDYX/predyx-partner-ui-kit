@@ -297,7 +297,7 @@ export class PredyxMarket extends KitElement {
     this.market = { state: 'loading' };
     this.chart = { state: 'loading' };
     try {
-      const [market, prices] = await Promise.all([this.kit.api.market(id), this.kit.api.prices(id).catch(() => null)]);
+      const [market, prices] = await Promise.all([this.api.market(id), this.api.prices(id).catch(() => null)]);
       if (seq !== this.seq) return;
       this.market = { state: 'ready', data: market };
       this.prices = prices;
@@ -325,7 +325,7 @@ export class PredyxMarket extends KitElement {
     const seq = this.seq;
     this.chart = { state: 'loading' };
     try {
-      const chart = await this.kit.api.chart(id, this.period);
+      const chart = await this.api.chart(id, this.period);
       if (seq === this.seq) this.chart = { state: 'ready', data: chart };
     } catch (error) {
       if (seq !== this.seq) return;
@@ -350,7 +350,7 @@ export class PredyxMarket extends KitElement {
     const seq = this.seq;
     if (!quiet) this.book = { state: 'loading' };
     try {
-      const b = await this.kit.api.orderbook(id, oc);
+      const b = await this.api.orderbook(id, oc);
       if (seq === this.seq && oc === this.outcomeId) this.book = { state: 'ready', data: b };
     } catch (error) {
       if (seq !== this.seq) return;
@@ -417,6 +417,7 @@ export class PredyxMarket extends KitElement {
                 .livePrices=${this.prices}
                 .outcomeId=${this.outcomeId}
                 .locale=${this.locale}
+                .baseUrl=${this.baseUrl}
                 .theme=${this.theme}
                 @predyx-outcome-change=${(e: CustomEvent<{ outcomeId: string }>) => this.selectOutcome(e.detail.outcomeId)}
               ></predyx-trade>
