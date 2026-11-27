@@ -1,6 +1,7 @@
 import { css, html, nothing } from 'lit';
 import { KitError } from '../core/api.js';
 import type { Me } from '../core/types.js';
+import { isAccountEvent, marketOf, type SiteEvent } from '../core/site-events.js';
 import { primitives, tokens } from '../styles/shared.js';
 import { define, KitElement, type Load } from './base.js';
 
@@ -20,6 +21,7 @@ export class PredyxBalance extends KitElement {
     refreshMs: { type: Number, attribute: 'refresh-ms' },
     label: { type: String },
     data: { state: true },
+    delta: { state: true },
   };
 
   declare href: string | undefined;
@@ -27,6 +29,9 @@ export class PredyxBalance extends KitElement {
   declare refreshMs: number;
   declare label: string | undefined;
   declare data: Load<Me | null>;
+  /** The last change of the balance, shown for a few seconds. */
+  declare delta: bigint | null;
+  private deltaTimer: ReturnType<typeof setTimeout> | null = null;
   private timer: ReturnType<typeof setInterval> | null = null;
   private soon: ReturnType<typeof setTimeout> | null = null;
   private readonly onOrder = () => {
@@ -36,6 +41,7 @@ export class PredyxBalance extends KitElement {
 
   constructor() {
     super();
+    this.delta = null;
     this.refreshMs = 15_000;
     this.data = { state: 'idle' };
   }
@@ -74,6 +80,31 @@ export class PredyxBalance extends KitElement {
         font-family: var(--p-font-mono);
         font-weight: 600;
       }
+      .delta {
+        font-family: var(--p-font-mono);
+        font-size: 0.78em;
+        font-weight: 600;
+        padding: 1px 6px;
+        border-radius: 999px;
+        animation: pop 0.3s ease-out;
+      }
+      .delta.pos {
+        background: color-mix(in srgb, var(--p-positive) 15%, transparent);
+      }
+      .delta.neg {
+        background: color-mix(in srgb, var(--p-negative) 15%, transparent);
+      }
+      @keyframes pop {
+        from {
+          transform: scale(0.6);
+          opacity: 0;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .delta {
+          animation: none;
+        }
+      }
       .skeleton {
         display: inline-block;
         width: 120px;
@@ -103,10 +134,26 @@ export class PredyxBalance extends KitElement {
     void this.load();
   }
 
+  protected override get wantsSiteEvents(): boolean {
+    return true;
+  }
+
+  protected override onSiteEvent(e: SiteEvent): void {
+    if (isAccountEvent(e)) this.onOrder();
+  }
+
   async load(): Promise<void> {
     if (this.data.state === 'idle') this.data = { state: 'loading' };
     try {
-      this.data = { state: 'ready', data: await this.api.me() };
+      const before = this.data.state === 'ready' && this.data.data ? BigInt(this.data.data.availableSats || '0') : null;
+      const me = await this.api.me();
+      this.data = { state: 'ready', data: me };
+      const now = BigInt(me.availableSats || '0');
+      if (before !== null && now !== before) {
+        this.delta = now - before;
+        if (this.deltaTimer) clearTimeout(this.deltaTimer);
+        this.deltaTimer = setTimeout(() => (this.delta = null), 4000);
+      }
     } catch (error) {
       this.data = error instanceof KitError && error.isAuth ? { state: 'ready', data: null } : { state: 'error', error, data: this.data.state === 'ready' ? (this.data.data ?? undefined) : undefined };
     }
@@ -120,7 +167,7 @@ export class PredyxBalance extends KitElement {
     const me = this.data.data ?? null;
     const value = me ? this.money(me.availableSats) : '—';
     const title = this.data.state === 'error' ? this.errorText(this.data.error) : '';
-    const inner = html`<span class="k">${this.label ?? this.t('balance.label')}</span><span class="v" part="amount">${value}</span>`;
+    const inner = html`<span class="k">${this.label ?? this.t('balance.label')}</span><span class="v" part="amount">${value}</span>${this.delta ? html`<span class="delta ${this.delta > 0n ? 'pos' : 'neg'}" part="delta" title=${this.t('balance.changed', { amount: this.money(this.delta, { signed: true }) })}>${this.money(this.delta, { signed: true })}</span>` : nothing}`;
     return this.href
       ? html`<a class="pill" part="pill" href=${this.href} title=${title}>${inner}</a>`
       : html`<span class="pill" part="pill" title=${title}>${inner}</span>`;

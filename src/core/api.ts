@@ -14,6 +14,7 @@ import type {
   TradeAccepted,
   TradeInput,
 } from './types.js';
+import type { PublicTrade } from './stream.js';
 
 /**
  * Request layer. The kit only ever talks to the partner's own backend route where the SDK's
@@ -106,6 +107,12 @@ export class PredyxApi {
   prices = (marketId: string) => this.get<Prices>(`/markets/${enc(marketId)}/prices`);
   chart = (marketId: string, period: ChartPeriod) => this.get<Chart>(`/markets/${enc(marketId)}/chart`, { period });
   orderbook = (marketId: string, outcomeId: string) => this.get<OrderBook>(`/markets/${enc(marketId)}/orderbook`, { outcomeId });
+  /**
+   * A market's recent public trades, newest first. Not in the SDK handler's route list yet: the
+   * partner serves `GET <baseUrl>/markets/:id/trades` (with `client.markets.trades`); without it
+   * the trades list fills from the live stream only.
+   */
+  trades = (marketId: string, limit = 30) => this.get<{ trades: PublicTrade[] }>(`/markets/${enc(marketId)}/trades`, { limit });
   me = () => this.get<Me>('/me');
   positions = (q: { status?: 'open' | 'closed' | 'resoluted' | 'exited' | 'all'; limit?: number; page?: number } = {}) =>
     this.get<PositionPage>('/me/positions', q);

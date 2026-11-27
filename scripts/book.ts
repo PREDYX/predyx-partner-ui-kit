@@ -28,6 +28,10 @@ interface Example {
   note?: string;
   /** Script lines shown with the snippet (for properties). */
   script?: string;
+  /** One frame only (dark), e.g. for fixed-position components. */
+  single?: boolean;
+  /** Extra controls under the frames (HTML). */
+  extra?: string;
 }
 
 interface Section {
@@ -58,6 +62,10 @@ const sections: Section[] = [
       { name: 'Trending: spark cards, top three by volume', attrs: { heading: 'Trending', card: 'spark', max: '3', 'no-search': true, 'no-filters': true, href: '#market-{id}' }, stack: true },
       { name: 'Featured: the top market as a hero card', attrs: { card: 'featured', max: '1', 'no-header': true, href: '#market-{id}' }, stack: true },
       { name: 'Preset category and search', attrs: { category: 'crypto', q: 'bitcoin', href: '#market-{id}' }, stack: true },
+      { name: 'Table layout', attrs: { layout: 'table', 'no-filters': true, href: '#market-{id}' }, stack: true },
+      { name: 'Carousel of featured markets (autoplay, dots, previous / next)', attrs: { layout: 'carousel', card: 'featured', sort: 'volume', max: '4', 'no-header': true, href: '#market-{id}' }, stack: true },
+      { name: 'Ends within 30 days, yes/no only, quick trade in a dialog', attrs: { 'ends-within': '30', type: 'binary', card: 'quick', 'quick-trade': true, 'no-search': true, href: '#market-{id}' }, stack: true, note: 'Click Yes or No: the trade panel opens in place.' },
+      { name: 'Watchlist (empty until you bookmark a card)', attrs: { watchlist: true, 'no-filters': true } },
       { name: 'Narrow (360 px)', attrs: { 'no-filters': true }, width: 360 },
       { name: 'Empty', base: 'empty' },
       ...states(),
@@ -72,6 +80,8 @@ const sections: Section[] = [
       { name: 'variant="quick" (binary)', attrs: { 'market-id': BIN, variant: 'quick' }, width: 260 },
       { name: 'variant="spark"', attrs: { 'market-id': BIN, variant: 'spark' }, width: 320 },
       { name: 'variant="featured"', attrs: { 'market-id': MULTI, variant: 'featured' }, stack: true },
+      { name: 'Badges: ending in hours, days, new', attrs: { 'market-id': '6f1d2c4e-8a0b-4c3d-9e2f-0a1b2c3d4e07', variant: 'quick' }, width: 260, note: 'One badge at a time: resolved, closed / paused, the last 24 hours, the last week, the first week.' },
+      { name: 'Quick trade (dialog) and watchlist bookmark', attrs: { 'market-id': BIN, variant: 'spark', 'quick-trade': true }, width: 320, note: 'Yes / No open `<predyx-trade>` in a dialog; the bookmark adds the market to the watchlist.' },
       { name: 'Paused market', attrs: { 'market-id': PAUSED, variant: 'quick' }, width: 260, note: 'Picks are disabled while a market is not open.' },
       { name: 'Resolved market', attrs: { 'market-id': RESOLVED }, width: 320 },
       { name: 'From properties (no fetch)', attrs: { variant: 'quick', 'data-market': BIN }, width: 260, script: 'card.market = market; // e.g. from your own list\ncard.prices = prices;', note: 'Pass `market` (and `prices`) when the page already has them; the card skips those fetches.' },
@@ -157,7 +167,7 @@ const sections: Section[] = [
     tag: 'predyx-categories',
     file: 'categories',
     common: { href: '#markets?category={category}' },
-    examples: [{ name: 'Categories of the open markets', stack: true }, { name: 'Narrow (360 px)', width: 360 }, { name: 'Empty', base: 'empty' }, ...states()],
+    examples: [{ name: 'Categories of the open markets', stack: true }, { name: 'layout="chips": one row of links', attrs: { layout: 'chips', 'no-header': true, 'all-href': '#markets' }, stack: true }, { name: 'Narrow (360 px)', width: 360 }, { name: 'Empty', base: 'empty' }, ...states()],
   },
   {
     tag: 'predyx-transactions',
@@ -169,6 +179,19 @@ const sections: Section[] = [
       { name: 'Backend without /me/transactions', base: 'notx', note: 'Serve GET <baseUrl>/me/transactions with client.users.transactions.' },
       { name: 'Signed out', base: 'guest' },
       ...states(),
+    ],
+  },
+  {
+    tag: 'predyx-notifications',
+    file: 'notifications',
+    common: { 'market-href': '#market-{id}', duration: '8000' },
+    examples: [
+      {
+        name: 'Toasts for the user\'s fills, payouts, balance moves and their markets\' resolution',
+        single: true,
+        note: 'Live events come from `configure({ events: true })` (your backend\'s `/events`); the button sends sample events to this page.',
+        extra: '<p><button type="button" class="demo-btn" data-demo="notify">Send sample events</button></p>',
+      },
     ],
   },
   {
@@ -251,7 +274,8 @@ function exampleHtml(s: Section, e: Example, i: number): string {
   };
   return `<article class="ex" id="${s.tag}-${i}">
   <header><h3>${esc(e.name)}</h3>${e.base && e.base !== 'ok' ? `<span class="chip">${esc(e.base === 'guest' ? 'signed out' : e.base === 'notx' ? 'no transactions route' : e.base)}</span>` : ''}</header>
-  <div class="frames ${e.stack ? 'stack' : ''}">${live('light')}${live('dark')}</div>
+  <div class="frames ${e.stack || e.single ? 'stack' : ''}">${e.single ? live('dark') : live('light') + live('dark')}</div>
+  ${e.extra ?? ''}
   <pre class="code"><code>${esc(snippet(s.tag, attrs))}${e.script ? `\n\n${esc(e.script)}` : ''}</code></pre>
   ${e.note ? `<p class="note">${inline(e.note)}</p>` : ''}
 </article>`;

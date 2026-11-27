@@ -2,6 +2,7 @@ import { css, html, nothing } from 'lit';
 import { KitError } from '../core/api.js';
 import type { StringKey } from '../core/i18n.js';
 import { isOpenOrder, type Market, type Order } from '../core/types.js';
+import { isAccountEvent, marketOf, type SiteEvent } from '../core/site-events.js';
 import { primitives, tokens } from '../styles/shared.js';
 import { define, KitElement, type Load } from './base.js';
 
@@ -108,6 +109,15 @@ export class PredyxOrders extends KitElement {
   protected override willUpdate(changed: Map<string, unknown>): void {
     super.willUpdate(changed);
     if (changed.has('marketId') && changed.get('marketId') !== undefined) void this.load();
+  }
+
+  protected override get wantsSiteEvents(): boolean {
+    return true;
+  }
+
+  protected override onSiteEvent(e: SiteEvent): void {
+    const id = this.marketId;
+    if ((isAccountEvent(e) && (!e.data.marketId || e.data.marketId === id)) || (id && marketOf(e) === id)) this.onPlaced();
   }
 
   async load(quiet = false): Promise<void> {

@@ -1,27 +1,41 @@
 import { css, html, nothing, svg } from 'lit';
+import { marketOf, type SiteEvent } from '../core/site-events.js';
 import type { Market, Prices } from '../core/types.js';
+import { watchlist } from '../core/watchlist.js';
 import { primitives, seriesColor, tokens } from '../styles/shared.js';
 import { capitalize, define, KitElement, type Load } from './base.js';
-import type { MarketSelectDetail } from './markets.js';
 import type { OutcomeSelectDetail } from './market.js';
+import type { MarketSelectDetail } from './markets.js';
+import './trade.js';
 
 export type CardVariant = 'default' | 'quick' | 'spark' | 'featured';
+
+const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
 
 /**
  * `<predyx-market-card>`: one market as a card, with live prices.
  *
  * Variants (`variant`):
- *   - `default`: title, the leading outcomes with bars, volume, traders and end date;
- *   - `quick`: a binary market as a one-tap Yes / No pick, prices on the buttons;
- *   - `spark`: like `quick`, with the last day's price line of the first outcome;
+ *   - `default`: for a yes/no market the chance of the first outcome (with its change over the
+ *     last day), the outcomes with bars, traders and end date;
+ *   - `quick`: a yes/no market as a one-tap pick, prices on the buttons;
+ *   - `spark`: like `quick`, with the chance, its change and the last day's price line;
  *   - `featured`: a large hero card with outcome bars and a Trade button.
+ *
+ * Every card shows one badge when it applies: resolved, closed / paused, a countdown in the last
+ * 24 hours, "N days left" in the last week, or "New" in its first week. Ended markets show the
+ * winner (or "voided") instead of the picks. A bookmark adds the market to the visitor's
+ * watchlist (this browser; `no-watch` hides it).
  *
  * Attributes: `market-id` (the card loads the market), `variant`, `href` (link template such as
  * `/markets/{id}`), `outcome-href` (link template for an outcome button, `{id}` and `{outcome}`;
- * default: `href` plus `?outcome={outcome}`), `max-outcomes` (bars shown, default 3; 4 for
- * featured). Properties: `market` and `prices` (skip the fetches when the page has them).
+ * default: `href` plus `?outcome={outcome}`), `quick-trade` (an outcome button opens the trade
+ * panel in a dialog instead of following the link), `max-outcomes` (bars shown, default 3; 4 for
+ * featured), `no-watch`, `no-change`. Properties: `market` and `prices` (skip the fetches when the
+ * page has them).
  * Events: `predyx-market-select` { marketId, market }, `predyx-outcome-select` { marketId,
- * outcomeId } (both cancelable when a link is followed).
+ * outcomeId } (both cancelable), plus everything `<predyx-trade>` sends from the dialog.
  */
 export class PredyxMarketCard extends KitElement {
   static override properties = {
@@ -29,35 +43,52 @@ export class PredyxMarketCard extends KitElement {
     variant: { type: String, reflect: true },
     href: { type: String },
     outcomeHref: { type: String, attribute: 'outcome-href' },
+    quickTrade: { type: Boolean, attribute: 'quick-trade' },
     maxOutcomes: { type: Number, attribute: 'max-outcomes' },
+    noWatch: { type: Boolean, attribute: 'no-watch' },
+    noChange: { type: Boolean, attribute: 'no-change' },
     market: { attribute: false },
     prices: { attribute: false },
     loaded: { state: true },
     livePrices: { state: true },
     spark: { state: true },
+    watched: { state: true },
+    tradeOutcome: { state: true },
   };
 
   declare marketId: string | undefined;
   declare variant: CardVariant;
   declare href: string | undefined;
   declare outcomeHref: string | undefined;
+  declare quickTrade: boolean;
   declare maxOutcomes: number | undefined;
+  declare noWatch: boolean;
+  declare noChange: boolean;
   declare market: Market | undefined;
   declare prices: Prices | undefined;
   declare loaded: Load<Market>;
   declare livePrices: Prices | null;
   declare spark: number[] | null;
+  declare watched: boolean;
+  declare tradeOutcome: string | null;
   private unsubscribe: (() => void) | null = null;
+  private offWatch: (() => void) | null = null;
   private subscribedTo: string | null = null;
   private sparkFor: string | null = null;
+  private clock: ReturnType<typeof setInterval> | null = null;
   private seq = 0;
 
   constructor() {
     super();
     this.variant = 'default';
+    this.quickTrade = false;
+    this.noWatch = false;
+    this.noChange = false;
     this.loaded = { state: 'idle' };
     this.livePrices = null;
     this.spark = null;
+    this.watched = false;
+    this.tradeOutcome = null;
   }
 
   static override styles = [
@@ -81,16 +112,60 @@ export class PredyxMarketCard extends KitElement {
       .meta {
         display: flex;
         align-items: center;
-        justify-content: space-between;
-        gap: var(--p-space);
+        gap: 8px;
         font-family: var(--p-font-mono);
         font-size: 0.78em;
         color: var(--p-muted);
+        min-height: 22px;
+      }
+      .meta .sp {
+        flex: 1;
+      }
+      .meta > * {
+        white-space: nowrap;
       }
       .tag {
         font-weight: 600;
         letter-spacing: 0.05em;
         text-transform: uppercase;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        min-width: 0;
+      }
+      .chip {
+        font-family: var(--p-font);
+        font-size: 0.92em;
+        font-weight: 600;
+        padding: 1px 7px;
+        border-radius: 999px;
+        background: var(--p-surface-alt);
+        color: var(--p-muted);
+        white-space: nowrap;
+      }
+      .chip.new {
+        color: var(--p-primary);
+      }
+      .chip.urgent {
+        color: var(--p-negative);
+        background: color-mix(in srgb, var(--p-negative) 14%, transparent);
+      }
+      .chip.soon {
+        color: var(--p-warning);
+      }
+      .watch {
+        all: unset;
+        cursor: pointer;
+        display: inline-flex;
+        padding: 2px;
+        border-radius: 4px;
+        color: var(--p-muted);
+      }
+      .watch:hover,
+      .watch[aria-pressed='true'] {
+        color: var(--p-warning);
+      }
+      .watch:focus-visible {
+        outline: 2px solid var(--p-focus);
       }
       .title {
         all: unset;
@@ -107,6 +182,27 @@ export class PredyxMarketCard extends KitElement {
       }
       :host([variant='quick']) .title {
         min-height: 2.7em;
+      }
+      .chance {
+        display: flex;
+        align-items: baseline;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+      .chance .big {
+        font-family: var(--p-font-mono);
+        font-size: 1.6em;
+        font-weight: 600;
+        line-height: 1;
+      }
+      .chance .lbl {
+        font-size: 0.85em;
+        color: var(--p-muted);
+      }
+      .delta {
+        font-family: var(--p-font-mono);
+        font-size: 0.82em;
+        font-weight: 600;
       }
       .bars {
         display: grid;
@@ -155,7 +251,8 @@ export class PredyxMarketCard extends KitElement {
         margin-top: auto;
       }
       .yn a,
-      .yn button {
+      .yn button,
+      .yn span {
         all: unset;
         box-sizing: border-box;
         flex: 1;
@@ -193,6 +290,16 @@ export class PredyxMarketCard extends KitElement {
         outline: 2px solid var(--p-focus);
         outline-offset: 2px;
       }
+      .ended {
+        margin-top: auto;
+        padding: 10px 12px;
+        border-radius: calc(var(--p-radius) * 0.6);
+        background: var(--p-surface-alt);
+        font-size: 0.9em;
+      }
+      .ended b {
+        color: var(--p-positive);
+      }
       .spark {
         width: 100%;
         height: 40px;
@@ -210,7 +317,7 @@ export class PredyxMarketCard extends KitElement {
       :host([variant='featured']) .c {
         padding: calc(var(--p-space) * 3.5);
         gap: calc(var(--p-space) * 2.25);
-        min-height: 280px;
+        min-height: 320px;
       }
       .flag {
         background: var(--p-negative);
@@ -255,6 +362,7 @@ export class PredyxMarketCard extends KitElement {
         display: flex;
         gap: var(--p-space);
         margin-top: auto;
+        align-items: center;
       }
       @container (max-width: 420px) {
         :host([variant='featured']) .c {
@@ -268,17 +376,48 @@ export class PredyxMarketCard extends KitElement {
         height: 100%;
         min-height: 150px;
       }
+      dialog {
+        padding: 0;
+        border: 1px solid var(--p-border);
+        border-radius: var(--p-radius);
+        background: var(--p-bg);
+        color: var(--p-text);
+        width: min(420px, 94vw);
+        max-height: 92vh;
+      }
+      dialog::backdrop {
+        background: rgb(0 0 0 / 0.55);
+      }
+      .dlg-head {
+        display: flex;
+        align-items: start;
+        gap: var(--p-space);
+        padding: calc(var(--p-space) * 1.5) calc(var(--p-space) * 2) 0;
+      }
+      .dlg-head h3 {
+        flex: 1;
+        font-size: 1em;
+      }
+      .dlg-body {
+        padding: calc(var(--p-space) * 1.5);
+      }
     `,
   ];
 
   override connectedCallback(): void {
     super.connectedCallback();
+    this.watched = false;
+    this.offWatch = watchlist.on(() => this.syncWatched());
+    // Countdown badges tick once a minute.
+    this.clock = setInterval(() => this.requestUpdate(), 60_000);
     void this.load();
   }
 
   override disconnectedCallback(): void {
     super.disconnectedCallback();
     this.stopLive();
+    this.offWatch?.();
+    if (this.clock) clearInterval(this.clock);
   }
 
   protected override onKitChanged(): void {
@@ -298,6 +437,20 @@ export class PredyxMarketCard extends KitElement {
     return this.market ?? (this.loaded.state === 'ready' ? this.loaded.data : null);
   }
 
+  protected override get wantsSiteEvents(): boolean {
+    return true;
+  }
+
+  protected override onSiteEvent(e: SiteEvent): void {
+    // A card from a property is refreshed by whoever set it (e.g. <predyx-markets>).
+    if (!this.market && this.marketId && marketOf(e) === this.marketId) void this.load();
+  }
+
+  private syncWatched(): void {
+    const m = this.m;
+    this.watched = !!m && watchlist.has(m.marketId);
+  }
+
   private async load(): Promise<void> {
     const seq = ++this.seq;
     if (!this.market && this.marketId) {
@@ -313,6 +466,7 @@ export class PredyxMarketCard extends KitElement {
     }
     const m = this.m;
     if (!m) return;
+    this.syncWatched();
     if (this.prices) this.livePrices = this.prices;
     else if (m.status !== 'resolved') {
       try {
@@ -323,7 +477,8 @@ export class PredyxMarketCard extends KitElement {
       }
     }
     this.goLive(m);
-    if (this.variant === 'spark' && this.sparkFor !== m.marketId) void this.loadSpark(m, seq);
+    const wantsDay = m.type === 'binary' && m.status !== 'resolved' && (this.variant === 'spark' || (!this.noChange && this.variant !== 'quick'));
+    if (wantsDay && this.sparkFor !== m.marketId) void this.loadSpark(m, seq);
   }
 
   private goLive(m: Market): void {
@@ -339,6 +494,7 @@ export class PredyxMarketCard extends KitElement {
     this.subscribedTo = null;
   }
 
+  /** The last day of the first outcome's price: the spark line and the change figure. */
   private async loadSpark(m: Market, seq: number): Promise<void> {
     this.sparkFor = m.marketId;
     try {
@@ -373,28 +529,64 @@ export class PredyxMarketCard extends KitElement {
   }
 
   private selectOutcome(e: Event, m: Market, outcomeId: string): void {
-    if (!this.emit<OutcomeSelectDetail>('outcome-select', { marketId: m.marketId, outcomeId }, true)) e.preventDefault();
+    if (!this.emit<OutcomeSelectDetail>('outcome-select', { marketId: m.marketId, outcomeId }, true)) {
+      e.preventDefault();
+      return;
+    }
+    if (this.quickTrade) {
+      e.preventDefault();
+      this.tradeOutcome = outcomeId;
+      void this.updateComplete.then(() => (this.renderRoot as ShadowRoot).querySelector('dialog')?.showModal());
+    }
   }
 
-  override render() {
-    if (!this.market) {
-      if (this.loaded.state === 'idle' || this.loaded.state === 'loading') {
-        return html`<div class="skeleton sk" aria-hidden="true"></div><span class="sr-only" role="status">${this.t('common.loading')}</span>`;
-      }
-      if (this.loaded.state === 'error') return html`<div class="card c" part="card">${this.renderError(this.loaded.error, () => void this.load())}</div>`;
+  private closeTrade(): void {
+    (this.renderRoot as ShadowRoot).querySelector('dialog')?.close();
+    this.tradeOutcome = null;
+  }
+
+  private toggleWatch(e: Event, m: Market): void {
+    e.preventDefault();
+    e.stopPropagation();
+    this.watched = watchlist.toggle(m.marketId);
+  }
+
+  // ------------------------------------------------------------------ pieces
+
+  /** At most one badge: resolved, closed/paused, last 24 hours, last week, first week. */
+  private badge(m: Market) {
+    if (m.status !== 'open') return this.renderStatus(m.status);
+    const now = Date.now();
+    const end = m.endTime ? new Date(m.endTime).getTime() : null;
+    if (end !== null && end > now && end - now <= DAY) {
+      const mins = Math.max(1, Math.floor((end - now) / 60_000));
+      const text = mins >= 60 ? this.t('card.badge.hoursLeft', { h: Math.floor(mins / 60), m: mins % 60 }) : this.t('card.badge.minutesLeft', { m: mins });
+      return html`<span class="chip urgent" part="badge">${text}</span>`;
     }
-    const m = this.m;
-    if (!m) return html`<div class="card c state" part="card"><p>${this.t('market.select')}</p></div>`;
-    switch (this.variant) {
-      case 'quick':
-        return this.renderQuick(m, false);
-      case 'spark':
-        return this.renderQuick(m, true);
-      case 'featured':
-        return this.renderFeatured(m);
-      default:
-        return this.renderDefault(m);
-    }
+    if (end !== null && end > now && end - now <= 7 * DAY) return html`<span class="chip soon" part="badge">${this.t('card.badge.daysLeft', { n: Math.ceil((end - now) / DAY) })}</span>`;
+    if (now - new Date(m.createdAt).getTime() <= 7 * DAY) return html`<span class="chip new" part="badge">${this.t('card.badge.new')}</span>`;
+    return nothing;
+  }
+
+  private watchButton(m: Market) {
+    if (this.noWatch) return nothing;
+    const label = this.t(this.watched ? 'card.unwatch' : 'card.watch');
+    return html`<button type="button" class="watch" part="watch" aria-pressed=${this.watched ? 'true' : 'false'} aria-label=${label} title=${label} @click=${(e: Event) => this.toggleWatch(e, m)}>
+      <svg width="15" height="15" viewBox="0 0 24 24" fill=${this.watched ? 'currentColor' : 'none'} stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 3h12v18l-6-4-6 4z"></path></svg>
+    </button>`;
+  }
+
+  private renderMeta(m: Market) {
+    const badge = this.badge(m);
+    // Narrow quick cards: the badge wins over the volume.
+    const volume = this.variant === 'quick' && badge !== nothing ? nothing : html`<span>${this.t('card.volume', { amount: this.money(m.volumeSats, { compact: true }) })}</span>`;
+    return html`<div class="meta">
+      <span class="tag">${m.categories[0] ? capitalize(m.categories[0]) : this.t(m.type === 'binary' ? 'markets.filter.binary' : 'markets.filter.multiple')}</span>
+      ${badge}
+      <span class="sp"></span>
+      ${volume}
+      ${this.watchButton(m)}
+    </div>`;
   }
 
   private renderTitle(m: Market) {
@@ -404,8 +596,24 @@ export class PredyxMarketCard extends KitElement {
       : html`<button type="button" class="title" part="title" @click=${(e: Event) => this.selectMarket(e, m)}>${m.title}</button>`;
   }
 
-  private renderMeta(m: Market) {
-    return html`<div class="meta"><span class="tag">${m.categories[0] ? capitalize(m.categories[0]) : this.t(m.type === 'binary' ? 'common.yes' : 'market.outcomes')}</span>${m.status !== 'open' ? this.renderStatus(m.status) : html`<span>${this.t('card.volume', { amount: this.money(m.volumeSats, { compact: true }) })}</span>`}</div>`;
+  /** Change of the first outcome over the last day, from the chart and the live price. */
+  private dayChange(m: Market): number | null {
+    if (!this.spark || this.spark.length < 1) return null;
+    const now = this.priceOf(m.outcomes[0]?.outcomeId ?? '') ?? this.spark.at(-1)!;
+    return now - this.spark[0]!;
+  }
+
+  private renderDelta(m: Market) {
+    if (this.noChange) return nothing;
+    const d = this.dayChange(m);
+    if (d === null || Math.abs(d) < 0.0005) return nothing;
+    return html`<span class="delta ${d > 0 ? 'pos' : 'neg'}" title=${this.t('card.changeDay')}>${d > 0 ? '▲' : '▼'} ${this.price(Math.abs(d))}</span>`;
+  }
+
+  private renderChance(m: Market) {
+    const first = m.outcomes[0];
+    if (m.type !== 'binary' || !first || m.status === 'resolved') return nothing;
+    return html`<div class="chance" part="chance"><span class="big num">${this.price(this.priceOf(first.outcomeId))}</span><span class="lbl">${this.t('card.chance', { outcome: first.title })}</span>${this.renderDelta(m)}</div>`;
   }
 
   /** Outcomes ranked for display: binary in order, multiple by price. */
@@ -432,10 +640,21 @@ export class PredyxMarketCard extends KitElement {
     </div>`;
   }
 
+  /** Ended markets: the winner, voided, or waiting for resolution. */
+  private renderEnded(m: Market) {
+    if (m.status === 'resolved') {
+      const w = m.outcomes.find((o) => o.outcomeId === m.winningOutcomeId);
+      return html`<div class="ended" part="ended">${w ? html`${this.t('card.resolvedTo', { outcome: '' })}<b>${w.title}</b>` : this.t('card.voided')}</div>`;
+    }
+    if (m.status === 'closed') return html`<div class="ended muted" part="ended">${(m as Market & { voided?: boolean }).voided ? this.t('card.voided') : this.t('card.awaiting')}</div>`;
+    return null;
+  }
+
   private renderDefault(m: Market) {
     const ended = m.endTime && new Date(m.endTime).getTime() < Date.now();
     return html`<article class="card c" part="card">
-      ${this.renderMeta(m)} ${this.renderTitle(m)} ${this.renderBars(m, this.maxOutcomes ?? 3)}
+      ${this.renderMeta(m)} ${this.renderTitle(m)} ${this.renderChance(m)} ${this.renderBars(m, this.maxOutcomes ?? 3)}
+      ${this.renderEnded(m) ?? nothing}
       <div class="foot">
         <span>${this.t('markets.traders', { n: m.traderCount })}</span>
         ${m.endTime ? html`<span>${this.t(ended ? 'markets.ended' : 'markets.ends', { when: this.relative(m.endTime) })}</span>` : nothing}
@@ -450,14 +669,15 @@ export class PredyxMarketCard extends KitElement {
       const label = html`${o.title} <span class="num">${this.price(this.priceOf(o.outcomeId))}</span>`;
       const url = this.outcomeUrl(m, o.outcomeId);
       if (!open) return html`<span class=${cls} aria-disabled="true">${label}</span>`;
-      return url
+      return url && !this.quickTrade
         ? html`<a class=${cls} part="outcome" href=${url} @click=${(e: Event) => this.selectOutcome(e, m, o.outcomeId)}>${label}</a>`
         : html`<button type="button" class=${cls} part="outcome" @click=${(e: Event) => this.selectOutcome(e, m, o.outcomeId)}>${label}</button>`;
     };
+    const ended = this.renderEnded(m);
     // Multi-outcome markets have no single Yes / No: show their bars instead.
-    const picks = m.type === 'binary' && a && b ? html`<div class="yn">${button(a, 'y')}${button(b, 'n')}</div>` : this.renderBars(m, this.maxOutcomes ?? 3);
+    const picks = ended ?? (m.type === 'binary' && a && b ? html`<div class="yn">${button(a, 'y')}${button(b, 'n')}</div>` : this.renderBars(m, this.maxOutcomes ?? 3));
     return html`<article class="card c" part="card">
-      ${this.renderMeta(m)} ${this.renderTitle(m)} ${withSpark && m.type === 'binary' ? this.renderSpark() : nothing} ${picks}
+      ${this.renderMeta(m)} ${this.renderTitle(m)} ${withSpark ? this.renderChance(m) : nothing} ${withSpark && m.type === 'binary' && !ended ? this.renderSpark() : nothing} ${picks}
     </article>`;
   }
 
@@ -478,8 +698,8 @@ export class PredyxMarketCard extends KitElement {
     const url = this.marketUrl(m);
     const meta = [m.categories[0] ? capitalize(m.categories[0]) : null, this.t('card.volume', { amount: this.money(m.volumeSats, { compact: true }) }), m.endTime ? this.t('markets.ends', { when: this.date(m.endTime) }) : null].filter(Boolean).join(' · ');
     return html`<article class="card c" part="card">
-      <div class="hero-meta"><span class="flag">${this.t('card.featured')}</span><span>${meta}</span>${m.status !== 'open' ? this.renderStatus(m.status) : nothing}</div>
-      ${this.renderTitle(m)} ${this.renderBars(m, this.maxOutcomes ?? 4)}
+      <div class="hero-meta"><span class="flag">${this.t('card.featured')}</span><span>${meta}</span>${this.badge(m)}<span style="flex:1"></span>${this.watchButton(m)}</div>
+      ${this.renderTitle(m)} ${m.type === 'binary' ? this.renderChance(m) : nothing} ${this.renderBars(m, this.maxOutcomes ?? 4)} ${this.renderEnded(m) ?? nothing}
       <div class="actions">
         ${url
           ? html`<a class="btn primary" part="trade" href=${url} @click=${(e: Event) => this.selectMarket(e, m)}>${this.t('card.trade')}</a>`
@@ -487,6 +707,32 @@ export class PredyxMarketCard extends KitElement {
         <slot name="actions"></slot>
       </div>
     </article>`;
+  }
+
+  /** The trade panel in a dialog (`quick-trade`). */
+  private renderDialog(m: Market) {
+    if (!this.quickTrade) return nothing;
+    return html`<dialog part="dialog" aria-label=${this.t('card.quickTrade', { market: m.title })} @close=${() => (this.tradeOutcome = null)} @click=${(e: MouseEvent) => e.target === e.currentTarget && this.closeTrade()}>
+      <div class="dlg-head"><h3>${m.title}</h3><button type="button" class="btn sm" @click=${() => this.closeTrade()}>${this.t('common.close')}</button></div>
+      <div class="dlg-body">
+        ${this.tradeOutcome
+          ? html`<predyx-trade .market=${m} .marketId=${m.marketId} .outcomeId=${this.tradeOutcome} .livePrices=${this.livePrices} .baseUrl=${this.baseUrl} .locale=${this.locale} .theme=${this.theme}></predyx-trade>`
+          : nothing}
+      </div>
+    </dialog>`;
+  }
+
+  override render() {
+    if (!this.market) {
+      if (this.loaded.state === 'idle' || this.loaded.state === 'loading') {
+        return html`<div class="skeleton sk" aria-hidden="true"></div><span class="sr-only" role="status">${this.t('common.loading')}</span>`;
+      }
+      if (this.loaded.state === 'error') return html`<div class="card c" part="card">${this.renderError(this.loaded.error, () => void this.load())}</div>`;
+    }
+    const m = this.m;
+    if (!m) return html`<div class="card c state" part="card"><p>${this.t('market.select')}</p></div>`;
+    const body = this.variant === 'quick' ? this.renderQuick(m, false) : this.variant === 'spark' ? this.renderQuick(m, true) : this.variant === 'featured' ? this.renderFeatured(m) : this.renderDefault(m);
+    return html`${body}${this.renderDialog(m)}`;
   }
 }
 

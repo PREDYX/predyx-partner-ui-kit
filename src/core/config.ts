@@ -1,6 +1,7 @@
 import { PredyxApi, type ApiOptions } from './api.js';
 import type { PriceFormat } from './format.js';
 import { I18n, type StringOverrides } from './i18n.js';
+import { SiteEvents, type SiteEventsOption } from './site-events.js';
 import { PriceFeed, type StreamOptions } from './stream.js';
 import type { ThemeInput } from './theme.js';
 import { Unit, type UnitConfig } from './units.js';
@@ -27,6 +28,11 @@ export interface KitOptions {
   minTradeSats?: number;
   /** Prices as a chance (`percent`, "62%", the default) or as the share price in cents (`cents`, "62¢"). */
   priceFormat?: PriceFormat;
+  /**
+   * Live account and market events from your backend (`GET <baseUrl>/events`, server-sent events):
+   * `true`, or `{ url }`. See core/site-events.ts for what to send.
+   */
+  events?: SiteEventsOption;
 }
 
 export interface Kit {
@@ -38,6 +44,7 @@ export interface Kit {
   readonly theme: ThemeInput | null;
   readonly minTradeSats: bigint;
   readonly priceFormat: PriceFormat;
+  readonly events: SiteEvents;
   /** Increases on every configure(); components use it to know they must reload. */
   readonly version: number;
 }
@@ -55,6 +62,7 @@ function pageLocale(): string {
 function build(o: KitOptions, previous: Kit | null): Kit {
   const api = o.api instanceof PredyxApi ? o.api : new PredyxApi({ ...(o.api ?? {}), baseUrl: o.baseUrl ?? (o.api as ApiOptions | undefined)?.baseUrl });
   previous?.feed.close();
+  previous?.events.close();
   return {
     api,
     unit: new Unit(o.unit),
@@ -64,6 +72,7 @@ function build(o: KitOptions, previous: Kit | null): Kit {
     theme: o.theme ?? null,
     minTradeSats: BigInt(Math.max(1, Math.floor(o.minTradeSats ?? 100))),
     priceFormat: o.priceFormat === 'cents' ? 'cents' : 'percent',
+    events: new SiteEvents(o.events === true ? `${api.baseUrl.replace(/\/+$/, '')}/events` : o.events && typeof o.events === 'object' ? o.events.url : null),
     version: ++version,
   };
 }
@@ -94,6 +103,7 @@ export function onKitChange(fn: (k: Kit) => void): () => void {
 /** Test helper: back to defaults. */
 export function resetKit(): void {
   kit?.feed.close();
+  kit?.events.close();
   options = {};
   kit = null;
 }

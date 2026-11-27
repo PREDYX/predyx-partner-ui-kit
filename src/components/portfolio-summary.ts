@@ -1,6 +1,7 @@
 import { css, html, nothing } from 'lit';
 import { KitError } from '../core/api.js';
 import type { Market, Me, Position, Prices } from '../core/types.js';
+import { isAccountEvent, marketOf, type SiteEvent } from '../core/site-events.js';
 import { Unit } from '../core/units.js';
 import { primitives, tokens } from '../styles/shared.js';
 import { define, KitElement, pool, type Load } from './base.js';
@@ -151,6 +152,14 @@ export class PredyxPortfolioSummary extends KitElement {
   protected override onKitChanged(): void {
     super.onKitChanged();
     void this.load();
+  }
+
+  protected override get wantsSiteEvents(): boolean {
+    return true;
+  }
+
+  protected override onSiteEvent(e: SiteEvent): void {
+    if (isAccountEvent(e) || marketOf(e)) this.onOrder();
   }
 
   /** Reloads; `quiet` keeps the current view while loading. */

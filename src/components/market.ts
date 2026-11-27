@@ -1,15 +1,16 @@
 import { css, html, nothing, type PropertyValues } from 'lit';
 import { KitError } from '../core/api.js';
 import type { StringKey } from '../core/i18n.js';
+import { marketOf, type SiteEvent } from '../core/site-events.js';
 import type { FeedMode, PublicTrade } from '../core/stream.js';
 import type { Chart, ChartPeriod, Market, OrderBook, Prices } from '../core/types.js';
 import { primitives, seriesColor, tokens } from '../styles/shared.js';
-import { define, KitElement, type Load } from './base.js';
+import { capitalize, define, KitElement, type Load } from './base.js';
 import type { ChartSeries } from './chart.js';
 import './chart.js';
 import './trade.js';
 
-const PERIODS: ChartPeriod[] = ['15m', '1d', '1w', '1m', 'all'];
+const PERIODS: ChartPeriod[] = ['15m', '1d', '1w', '1m', '1y', 'all'];
 const MAX_LIVE_POINTS = 500;
 
 export interface OutcomeSelectDetail {
@@ -216,6 +217,49 @@ export class PredyxMarket extends KitElement {
         grid-template-columns: 1fr 1fr;
         gap: calc(var(--p-space) * 2);
       }
+      .ladder td,
+      .ladder th {
+        padding: 4px 8px;
+        font-size: 0.9em;
+        border-bottom: 0;
+      }
+      .ladder tr.lv {
+        cursor: pointer;
+        background-repeat: no-repeat;
+        background-position: right;
+        background-size: var(--w) 100%;
+      }
+      .ladder tr.ask {
+        background-image: linear-gradient(color-mix(in srgb, var(--p-negative) 14%, transparent), color-mix(in srgb, var(--p-negative) 14%, transparent));
+      }
+      .ladder tr.bid {
+        background-image: linear-gradient(color-mix(in srgb, var(--p-positive) 14%, transparent), color-mix(in srgb, var(--p-positive) 14%, transparent));
+      }
+      .ladder tr.lv:hover,
+      .ladder tr.lv:focus-visible {
+        outline: 1px solid var(--p-border);
+      }
+      .ladder tr.mid td {
+        border-top: 1px solid var(--p-border);
+        border-bottom: 1px solid var(--p-border);
+        padding: 6px 8px;
+      }
+      .ladder tr.mid td {
+        font-size: 0.85em;
+        color: var(--p-muted);
+      }
+      .ladder tr.mid span + span {
+        margin-left: 16px;
+      }
+      .headline {
+        display: inline-flex;
+        align-items: baseline;
+        gap: 6px;
+        margin-left: var(--p-space);
+      }
+      .headline b {
+        font-size: 1.15em;
+      }
       .book table td,
       .book table th {
         padding: 4px 6px;
@@ -282,6 +326,29 @@ export class PredyxMarket extends KitElement {
     if (changed.has('outcomeId') && changed.get('outcomeId') !== undefined) void this.loadBook();
   }
 
+  protected override get wantsSiteEvents(): boolean {
+    return true;
+  }
+
+  protected override onSiteEvent(e: SiteEvent): void {
+    if (this.marketId && marketOf(e) === this.marketId) void this.refreshMarket();
+  }
+
+  /** The market itself again (status, end date, winner), keeping chart and book. */
+  private async refreshMarket(): Promise<void> {
+    const id = this.marketId;
+    if (!id) return;
+    try {
+      const m = await this.api.market(id);
+      if (id === this.marketId) {
+        this.market = { state: 'ready', data: m };
+        if (m.status === 'resolved') this.prices = await this.api.prices(id).catch(() => this.prices);
+      }
+    } catch {
+      // keep what is shown
+    }
+  }
+
   /** Reloads everything for the current market. */
   async load(): Promise<void> {
     const id = this.marketId;
@@ -314,8 +381,23 @@ export class PredyxMarket extends KitElement {
       });
       void this.loadChart();
       void this.loadBook();
+      void this.loadTrades(id, seq);
     } catch (error) {
       if (seq === this.seq) this.market = { state: 'error', error };
+    }
+  }
+
+  /** Recent trades from the backend, merged with any that arrived live meanwhile. */
+  private async loadTrades(id: string, seq: number): Promise<void> {
+    try {
+      const r = await this.api.trades(id, 20);
+      if (seq !== this.seq) return;
+      const seen = new Set(this.trades.map((t) => t.tradeId));
+      const merged = [...this.trades, ...(r.trades ?? []).filter((t) => !seen.has(t.tradeId)).map((t) => ({ ...t, marketId: id }))];
+      merged.sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime());
+      this.trades = merged.slice(0, 20);
+    } catch {
+      // No trades route on this backend: the list fills from the live stream.
     }
   }
 
@@ -405,9 +487,7 @@ export class PredyxMarket extends KitElement {
       <div class="layout ${withTrade ? 'with-trade' : ''}" part="root">
         <div class="main">
           ${this.renderHead(m)} ${this.renderOutcomes(m)} ${this.renderChart(m)} ${this.renderBook(m)} ${this.renderTrades(m)}
-          ${m.description
-            ? html`<section class="card" aria-labelledby="about"><h3 id="about">${this.t('market.about')}</h3><p class="desc" style="margin-top:8px">${m.description}</p></section>`
-            : nothing}
+          ${this.renderAbout(m)}
         </div>
         ${withTrade
           ? html`<div class="side">
@@ -437,8 +517,11 @@ export class PredyxMarket extends KitElement {
           ${this.renderStatus(m.status)}
           <span>${this.t('market.volume')}: <span class="num">${this.money(m.volumeSats)}</span></span>
           <span>${this.t('market.traders')}: <span class="num">${m.traderCount}</span></span>
-          ${m.endTime ? html`<span>${this.t('market.endTime')}: <time datetime=${m.endTime}>${this.date(m.endTime, true)}</time></span>` : nothing}
-          ${m.categories.length ? html`<span>${m.categories.join(' · ')}</span>` : nothing}
+          ${m.endTime
+            ? html`<span title=${this.date(m.endTime, true)}>${new Date(m.endTime).getTime() > Date.now() ? this.t('market.endsIn', { when: this.relative(m.endTime) }) : html`${this.t('market.endTime')}: <time datetime=${m.endTime}>${this.date(m.endTime, true)}</time>`}</span>`
+            : nothing}
+          <span>${this.t('market.pricing')}: ${this.t(`market.pricing.${m.pricing}` as StringKey)}</span>
+          ${m.categories.length ? html`<span>${m.categories.map(capitalize).join(' · ')}</span>` : nothing}
         </div>
       </div>
     </header>`;
@@ -480,6 +563,7 @@ export class PredyxMarket extends KitElement {
       <div class="chart-head">
         <div class="row">
           <h3 id="ch">${this.t('market.chart')}</h3>
+          ${this.renderHeadline(m, series)}
           ${m.status !== 'resolved' && live !== 'off'
             ? html`<span class="live ${live}" title=${live === 'live' ? '' : this.t('common.delayed')}><span class="dot" aria-hidden="true"></span>${live === 'live' ? this.t('common.live') : this.t('common.delayed')}</span>`
             : nothing}
@@ -502,40 +586,98 @@ export class PredyxMarket extends KitElement {
   private renderBook(m: Market) {
     if (this.noBook || m.status === 'resolved') return nothing;
     if (this.book.state === 'ready' && this.book.data === null) return nothing;
-    const title = m.outcomes.find((o) => o.outcomeId === this.outcomeId)?.title ?? '';
-    const levels = (rows: Array<{ price: number; shares: number }>, cls: string, label: string) =>
-      html`<table>
-        <caption class="sr-only">${label}</caption>
-        <thead><tr><th>${label}</th><th class="r">${this.t('market.shares')}</th></tr></thead>
-        <tbody>
-          ${rows.length
-            ? rows.slice(0, 8).map((r) => html`<tr><td class="num ${cls}">${this.price(r.price)}</td><td class="num r">${this.shares(r.shares)}</td></tr>`)
-            : html`<tr><td colspan="2" class="muted small">${this.t('market.bookEmpty')}</td></tr>`}
-        </tbody>
-      </table>`;
+    const title = m.outcomes.find((o) => o.outcomeId === this.outcomeId)?.title ?? m.outcomes.find((o) => o.noOutcomeId === this.outcomeId)?.title ?? '';
     return html`<section class="card" aria-labelledby="ob" part="orderbook">
       <h3 id="ob" style="margin-bottom:8px">${this.t('market.orderbook')} <span class="muted small">${title}</span></h3>
       ${this.book.state === 'error'
         ? this.renderError(this.book.error, () => void this.loadBook())
         : this.book.state === 'ready' && this.book.data
-          ? html`<div class="book">${levels(this.book.data.bids, 'bid', this.t('market.bids'))} ${levels(this.book.data.asks, 'ask', this.t('market.asks'))}</div>`
+          ? this.renderLadder(m, this.book.data)
           : html`<div class="skeleton" style="height:120px" aria-hidden="true"></div>`}
     </section>`;
   }
 
+  /** The selected outcome's price and its change over the chart period. */
+  private renderHeadline(m: Market, series: ChartSeries[]) {
+    if (m.status === 'resolved') return nothing;
+    const id = m.outcomes.find((o) => o.outcomeId === this.outcomeId || o.noOutcomeId === this.outcomeId)?.outcomeId ?? m.outcomes[0]?.outcomeId;
+    const s = series.find((x) => x.id === id);
+    const now = id ? this.priceOf(id) : null;
+    if (now === null) return nothing;
+    const first = s?.points[0]?.p;
+    const d = first === undefined ? null : now - first;
+    return html`<span class="headline" part="headline"><b class="num">${this.price(now)}</b> <span class="muted small">${s?.label ?? ''}</span>
+      ${d !== null && Math.abs(d) >= 0.0005 ? html`<span class="num small ${d > 0 ? 'pos' : 'neg'}">${this.t('market.change', { change: `${d > 0 ? '▲' : '▼'} ${this.price(Math.abs(d))}` })}</span>` : nothing}</span>`;
+  }
+
+  /** Asks above, bids below, spread and last price between; totals and depth bars; a click prefills a limit order. */
+  private renderLadder(m: Market, b: OrderBook) {
+    const asks = [...b.asks].sort((x, y) => x.price - y.price).slice(0, 8);
+    const bids = [...b.bids].sort((x, y) => y.price - x.price).slice(0, 8);
+    const cum = (rows: Array<{ price: number; shares: number }>) => {
+      let n = 0;
+      return rows.map((r) => ({ ...r, total: (n += r.shares * r.price) }));
+    };
+    const a = cum(asks);
+    const bb = cum(bids);
+    const max = Math.max(1, a.at(-1)?.total ?? 0, bb.at(-1)?.total ?? 0);
+    const spread = asks[0] && bids[0] ? asks[0].price - bids[0].price : null;
+    const last = this.trades.find((t) => t.outcomeId === this.outcomeId)?.price ?? (this.outcomeId ? this.priceOf(this.outcomeId) : null);
+    const open = m.status === 'open' && !this.noTrade;
+    const row = (r: { price: number; shares: number; total: number }, side: 'ask' | 'bid') => html`<tr
+      class="lv ${side}"
+      style="--w:${Math.round((r.total / max) * 100)}%"
+      tabindex=${open ? '0' : '-1'}
+      @click=${() => open && this.pickLevel(r.price, side)}
+      @keydown=${(e: KeyboardEvent) => open && (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), this.pickLevel(r.price, side))}
+    >
+      <td class="num ${side === 'ask' ? 'neg' : 'pos'}">${this.price(r.price)}</td><td class="num r">${this.shares(r.shares)}</td><td class="num r muted">${this.money(Math.round(r.total))}</td>
+    </tr>`;
+    return html`<div class="ladder">
+      <table>
+        <caption class="sr-only">${this.t('market.orderbook')}</caption>
+        <thead><tr><th>${this.t('market.price')}</th><th class="r">${this.t('market.shares')}</th><th class="r">${this.t('market.total')}</th></tr></thead>
+        <tbody>
+          ${a.length ? [...a].reverse().map((r) => row(r, 'ask')) : html`<tr><td colspan="3" class="muted small">${this.t('market.asks')}: ${this.t('market.bookEmpty')}</td></tr>`}
+          <tr class="mid"><td colspan="3"><span>${this.t('market.last')} <b class="num">${this.price(last)}</b></span><span>${this.t('market.spread')} <b class="num">${spread === null ? '—' : this.price(spread)}</b></span></td></tr>
+          ${bb.length ? bb.map((r) => row(r, 'bid')) : html`<tr><td colspan="3" class="muted small">${this.t('market.bids')}: ${this.t('market.bookEmpty')}</td></tr>`}
+        </tbody>
+      </table>
+      ${open && (a.length || bb.length) ? html`<p class="muted small" style="margin-top:6px">${this.t('market.bookHint')}</p>` : nothing}
+    </div>`;
+  }
+
+  /** Book level picked: a limit order at that price in the trade panel (buy at an ask, sell at a bid). */
+  private pickLevel(price: number, side: 'ask' | 'bid'): void {
+    const detail = { marketId: this.marketId!, outcomeId: this.outcomeId!, price, side: side === 'ask' ? 'buy' : 'sell' } as const;
+    if (!this.emit('book-select', detail, true)) return;
+    (this.renderRoot as ShadowRoot).querySelector('predyx-trade')?.prefill({ side: detail.side, price });
+  }
+
+  private renderAbout(m: Market) {
+    const f = m.fees;
+    const pct = (bps: number | undefined) => (bps === undefined ? '—' : `${(bps / 100).toLocaleString(this.loc, { maximumFractionDigits: 2 })}%`);
+    return html`<section class="card" aria-labelledby="about" part="about"><h3 id="about">${this.t('market.about')}</h3>
+      ${m.description ? html`<p class="desc" style="margin-top:8px">${m.description}</p>` : nothing}
+      <p class="muted small" style="margin-top:8px">${this.t('market.fees')}: ${this.t('market.fees.text', { buy: pct(f?.buyBps), sell: pct(f?.sellBps), win: pct(f?.winBps) })} · ${this.t('market.pricing')}: ${this.t(`market.pricing.${m.pricing}` as StringKey)}</p>
+    </section>`;
+  }
+
   private renderTrades(m: Market) {
-    if (!this.trades.length) return nothing;
+    if (m.status === 'pending') return nothing;
     const name = (id: string) => m.outcomes.find((o) => o.outcomeId === id || o.noOutcomeId === id)?.title ?? '';
     return html`<section class="card" aria-labelledby="rt" part="trades">
       <h3 id="rt" style="margin-bottom:8px">${this.t('market.recentTrades')}</h3>
-      <ul class="tr-list" aria-live="polite">
-        ${this.trades.slice(0, 8).map(
-          (t) => html`<li class="row between">
-            <span><span class="${t.side === 'buy' ? 'pos' : 'neg'}">${this.t(t.side === 'buy' ? 'trade.buy' : 'trade.sell')}</span> ${name(t.outcomeId)} · <span class="muted">${t.trader}</span></span>
-            <span class="num">${this.shares(t.shares)} @ ${this.price(t.price)}</span>
-          </li>`,
-        )}
-      </ul>
+      ${this.trades.length
+        ? html`<ul class="tr-list" aria-live="polite">
+            ${this.trades.slice(0, 12).map(
+              (t) => html`<li class="row between">
+                <span><span class="${t.side === 'buy' ? 'pos' : 'neg'}">${this.t(t.side === 'buy' ? 'trade.buy' : 'trade.sell')}</span> ${name(t.outcomeId)} · <span class="muted">${t.trader}</span></span>
+                <span class="num">${this.shares(t.shares)} @ ${this.price(t.price)} <span class="muted small">${this.relative(t.at)}</span></span>
+              </li>`,
+            )}
+          </ul>`
+        : html`<p class="muted small">${this.t('market.noTrades')}</p>`}
     </section>`;
   }
 }

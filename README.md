@@ -1,18 +1,19 @@
 # @predyx/partner-ui-kit
 
-Ready-made Web Components for Predyx partner sites: market lists and cards, market page with live chart and order book, trade panel, orders, portfolio, balance, categories, transactions.
+Ready-made Web Components for Predyx partner sites, with the behaviour of Predyx's own web client: market lists and cards (badges, live chance and change, one-tap trading, watchlist), a market page with live chart, order book depth and trades tape, a trade panel (market, limit and stop orders; quick amounts; fee, payout and return preview; receipt), orders, portfolio, balance, categories, transactions and notifications, all updating live.
 
 ```html
-<predyx-markets></predyx-markets>                 <!-- list, strip or featured; card variants -->
-<predyx-market-card market-id="…" variant="quick"></predyx-market-card>
-<predyx-market market-id="…"></predyx-market>     <!-- chart, order book, trade panel -->
+<predyx-markets></predyx-markets>                 <!-- grid, strip, table or carousel; sorts and filters -->
+<predyx-market-card market-id="…" variant="quick" quick-trade></predyx-market-card>
+<predyx-market market-id="…"></predyx-market>     <!-- chart, order book, trades, trade panel -->
 <predyx-trade market-id="…"></predyx-trade>
 <predyx-orders market-id="…"></predyx-orders>
 <predyx-portfolio></predyx-portfolio>
 <predyx-portfolio-summary></predyx-portfolio-summary>
 <predyx-balance></predyx-balance>
-<predyx-categories></predyx-categories>
+<predyx-categories layout="chips"></predyx-categories>
 <predyx-transactions></predyx-transactions>
+<predyx-notifications></predyx-notifications>
 ```
 
 **Component book:** `docs/book/index.html` shows every component in each variant and state (loading, empty, error, signed out, disabled), in the light and dark theme, with its markup and the theming tokens. Open it straight from disk; it runs the real components on sample data. Rebuild it with `npm run book` (also writes `dist/book/index.html`).
@@ -27,7 +28,11 @@ Ready-made Web Components for Predyx partner sites: market lists and cards, mark
 
   The kit sends your site's session cookie (`credentials: 'same-origin'` by default) and never holds an API key or a user id. Your `getUserId` decides who the user is.
 
-- **Live prices** come from Predyx's public stream at **`https://stream.predyx.com`** (socket.io, websocket only). You only need a publishable key (`pub_…` from the partner panel). It is not secret and carries public market data only. If you leave out the key or the socket is down, the kit polls prices from your backend.
+- **Live prices, trades and order book changes** come from Predyx's public stream at **`https://stream.predyx.com`** (socket.io, websocket only). You only need a publishable key (`pub_…` from the partner panel). It is not secret and carries public market data only. If you leave out the key or the socket is down, the kit polls prices from your backend.
+
+- **Live account and market events** (the user's balance moves, fills and payouts; market resolved, voided, paused) come from your backend: `configure({ events: true })` opens `GET <baseUrl>/events` (server-sent events, event `predyx`, data `{ type, occurredAt, data }`). Relay the SDK's partner event stream there (`openEventStream`, or the feed / webhooks), sending each browser only its own user's events plus `market.*` events. Without it, components refresh after their own actions and on timers.
+
+- **Routes your backend adds** (the SDK handler does not have them yet): `GET <baseUrl>/me/transactions` (`client.users.transactions`) for `<predyx-transactions>`, `GET <baseUrl>/markets/:id/trades` (`client.markets.trades`) for the trades history on the market page, and `GET <baseUrl>/events` above. Without them those parts say they are not available, or fill from the live stream only.
 
 ## Setup
 
@@ -72,7 +77,7 @@ Every component reads CSS custom properties, so a site can theme the kit with pl
 
 Every component also takes `base-url` (its own backend route instead of the kit-wide one), `locale` and `theme`.
 
-`<predyx-transactions>` reads `GET <baseUrl>/me/transactions`, which the SDK handler does not have yet: serve it from your backend with `client.users.transactions(userId, { limit })`.
+The watchlist (bookmark on cards, `<predyx-markets watchlist>`) is kept in the browser (`localStorage`): the partner API has no server-side watchlist.
 
 Strings are English. To show another language, pass your own strings: `configure({ locale: 'de', strings: { de: { 'trade.buy': '…' } } })` (keys as in `en`).
 

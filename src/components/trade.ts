@@ -1,6 +1,7 @@
 import { css, html, nothing, type PropertyValues } from 'lit';
 import { KitError, newIdempotencyKey } from '../core/api.js';
 import { percentToPrice } from '../core/format.js';
+import { isAccountEvent, marketOf, type SiteEvent } from '../core/site-events.js';
 import type { StringKey } from '../core/i18n.js';
 import type { Market, Me, OrderInput, Prices, TimeInForce, TradeAccepted, TradeInput } from '../core/types.js';
 import { SATS_PER_SHARE, Unit } from '../core/units.js';
@@ -73,7 +74,7 @@ export class PredyxTrade extends KitElement {
   declare slippageIn: string;
   declare touched: Set<Field>;
   declare submitting: boolean;
-  declare result: { ok: boolean; text: string } | null;
+  declare result: { ok: boolean; text: string; title?: string; lines?: string[] } | null;
   declare ownPrices: Prices | null;
   private pending: { key: string; fingerprint: string } | null = null;
   private unsubscribe: (() => void) | null = null;
@@ -127,6 +128,25 @@ export class PredyxTrade extends KitElement {
       }
       .input-wrap {
         position: relative;
+      }
+      .quick {
+        display: flex;
+        gap: 6px;
+        flex-wrap: wrap;
+      }
+      .quick .btn {
+        flex: 1;
+        min-height: 30px;
+        font-size: 0.85em;
+        font-family: var(--p-font-mono);
+      }
+      .receipt b {
+        display: block;
+        margin-bottom: 4px;
+      }
+      .receipt ul {
+        margin: 0;
+        padding-left: 18px;
       }
       .input-wrap .btn {
         position: absolute;
@@ -258,6 +278,16 @@ export class PredyxTrade extends KitElement {
   }
 
   /** Balance and held shares. A 401 means "not signed in", not an error. */
+  protected override get wantsSiteEvents(): boolean {
+    return true;
+  }
+
+  protected override onSiteEvent(e: SiteEvent): void {
+    if (isAccountEvent(e)) void this.loadAccount();
+    // Standing alone (not inside <predyx-market>), the panel reloads its own market.
+    else if (!this.market && marketOf(e) === this.marketId) void this.loadMarket();
+  }
+
   async loadAccount(): Promise<void> {
     if (this.me.state !== 'ready') this.me = { state: 'loading' };
     try {
@@ -296,6 +326,23 @@ export class PredyxTrade extends KitElement {
     const hasNo = m.type === 'multiple' && !!o.noOutcomeId;
     const title = hasNo ? `${o.title} · ${isNo ? this.t('common.no') : this.t('common.yes')}` : o.title;
     return { title, frozen: o.frozen, candidateId: o.outcomeId, isNo, hasNo };
+  }
+
+  /**
+   * Prefills a limit order (e.g. from a price picked in the order book): side and limit price; the
+   * visitor enters the shares and submits.
+   */
+  prefill(o: { side?: 'buy' | 'sell'; price: number; shares?: number }): void {
+    const cents = Math.round(o.price * 10_000) / 100;
+    this.set({ kind: 'limit', side: o.side ?? this.side, limitIn: String(cents), ...(o.shares ? { sharesIn: String(o.shares) } : {}) });
+    void this.updateComplete.then(() => (this.renderRoot as ShadowRoot).querySelector<HTMLInputElement>('#shares')?.focus());
+  }
+
+  /** Adds sats to the amount (quick buttons). */
+  private quickAdd(sats: bigint): void {
+    const unit = this.kit.unit;
+    const now = unit.toSatsSync(this.amount.replace(',', '.')) ?? 0n;
+    this.set({ amount: unit.fromSats((now > 0n ? now : 0n) + sats) }, 'amount');
   }
 
   private currentPrice(): number | null {
@@ -366,7 +413,7 @@ export class PredyxTrade extends KitElement {
       const sats = unit.toSatsSync(this.amount.replace(',', '.')) ?? 0n;
       const shares = p && p > 0 ? Number(sats) / (p * Number(SATS_PER_SHARE)) : 0;
       rows.push([this.t('trade.estShares'), this.shares(shares)]);
-      rows.push([this.t('trade.payout'), this.money(Unit.sharesValueSats(shares, 1))]);
+      rows.push(...this.costRows(sats, shares, this.m?.fees?.buyBps));
       return rows;
     }
     const n = this.parseShares() ?? 0;
@@ -375,7 +422,26 @@ export class PredyxTrade extends KitElement {
     const at = this.kind === 'market' ? p : this.kind === 'stopMarket' ? stop : limit;
     const value = Unit.sharesValueSats(n, at ?? 0);
     rows.push([this.side === 'buy' ? this.t('trade.estCost') : this.t('trade.estProceeds'), at ? this.money(value) : '—']);
-    if (this.side === 'buy') rows.push([this.t('trade.payout'), this.money(Unit.sharesValueSats(n, 1))]);
+    if (this.side === 'buy') rows.push(...this.costRows(value, n, this.kind === 'market' ? this.m?.fees?.buyBps : this.m?.fees?.limitBuyBps));
+    else if (at && n > 0) {
+      const bps = this.kind === 'market' ? this.m?.fees?.sellBps : this.m?.fees?.limitSellBps;
+      if (bps) rows.push([this.t('trade.fee'), this.money((value * BigInt(bps)) / 10_000n)]);
+    }
+    return rows;
+  }
+
+  /** Fee, payout if it wins and the return on the stake, for a buy of `shares` costing `cost` sats. */
+  private costRows(cost: bigint, shares: number, feeBps: number | undefined): Array<[string, string]> {
+    const rows: Array<[string, string]> = [];
+    if (cost <= 0n || shares <= 0) {
+      rows.push([this.t('trade.toWin'), '—']);
+      return rows;
+    }
+    rows.push([this.t('trade.avgPrice'), this.price(Number(cost) / shares / Number(SATS_PER_SHARE))]);
+    if (feeBps) rows.push([this.t('trade.fee'), this.money((cost * BigInt(feeBps)) / 10_000n)]);
+    const payout = Unit.sharesValueSats(shares, 1);
+    rows.push([this.t('trade.toWin'), this.money(payout)]);
+    rows.push([this.t('trade.roi'), `${payout >= cost ? '+' : '−'}${Math.abs((Number(payout - cost) / Number(cost)) * 100).toLocaleString(this.loc, { maximumFractionDigits: 1 })}%`]);
     return rows;
   }
 
@@ -430,7 +496,7 @@ export class PredyxTrade extends KitElement {
         this.result = { ok: false, text: this.t('trade.rejected', { reason }) };
         this.emit('order-error', { error: result, code: result.order?.rejection?.code ?? 'rejected' });
       } else {
-        this.result = { ok: true, text: status === 'filled' || status === 'open' ? this.t('trade.accepted') : this.t('trade.acceptedPending') };
+        this.result = this.receipt(result, status, request);
         this.amount = '';
         this.sharesIn = '';
         this.touched = new Set();
@@ -449,6 +515,23 @@ export class PredyxTrade extends KitElement {
     } finally {
       this.submitting = false;
     }
+  }
+
+  /** What the visitor sees after an accepted order: a receipt when it filled. */
+  private receipt(result: { order?: Record<string, unknown> }, status: string, request: TradeInput | OrderInput): NonNullable<PredyxTrade['result']> {
+    const o = (result.order ?? {}) as { filledShares?: number | null; averagePrice?: number | null; proceedsSats?: string | null; amountSats?: string | null };
+    const outcome = this.selection()?.title ?? '';
+    if (status === 'filled' && o.filledShares) {
+      const lines = [`${this.t('trade.receipt.shares')}: ${this.shares(o.filledShares)} @ ${this.price(o.averagePrice ?? null)}`];
+      if (this.side === 'buy') {
+        const spent = 'amountSats' in request && request.amountSats ? request.amountSats : o.amountSats;
+        if (spent) lines.push(`${this.t('trade.receipt.spent')}: ${this.money(spent)}`);
+        lines.push(this.t('trade.receipt.payout', { amount: this.money(Unit.sharesValueSats(o.filledShares, 1)), outcome }));
+      } else if (o.proceedsSats) lines.push(`${this.t('trade.receipt.received')}: ${this.money(o.proceedsSats)}`);
+      return { ok: true, title: this.t('trade.receipt.title'), text: this.t('trade.accepted'), lines };
+    }
+    if (status === 'open' || status === 'pending') return { ok: true, title: this.t('trade.receipt.placed'), text: this.t('trade.accepted') };
+    return { ok: true, text: this.t('trade.acceptedPending') };
   }
 
   // ------------------------------------------------------------------ render
@@ -496,6 +579,7 @@ export class PredyxTrade extends KitElement {
         ${this.kind === 'market' && this.side === 'buy'
           ? this.numberField('amount', this.t('trade.amount', { unit: this.kit.unit.isSats ? this.t('common.sats') : (this.kit.unit.symbol ?? this.kit.unit.code) }), this.amount, (v) => this.set({ amount: v }), show('amount'), avail !== null && avail > 0n ? () => this.set({ amount: this.kit.unit.fromSats(avail) }) : null, this.kit.unit.decimals > 0 ? 'decimal' : 'numeric')
           : this.numberField('shares', this.t('trade.shares'), this.sharesIn, (v) => this.set({ sharesIn: v }), show('shares'), this.side === 'sell' && held > 0 ? () => this.set({ sharesIn: String(held) }) : null, 'decimal', held > 0 ? this.t('trade.youHold', { n: this.shares(held) }) : undefined)}
+        ${this.renderQuick(held)}
 
         ${this.kind === 'stopLimit' || this.kind === 'stopMarket' || this.kind === 'limit'
           ? html`<div class=${this.kind === 'stopLimit' ? 'two' : ''}>
@@ -516,9 +600,29 @@ export class PredyxTrade extends KitElement {
         <button class="btn primary block sub ${this.side}" part="submit" type="submit" ?disabled=${blocked || this.submitting} aria-describedby="res">
           ${this.submitting ? this.t('trade.submitting') : this.t(sideLabel, { outcome: sel?.title ?? '' })}
         </button>
-        <div id="res" role="status" aria-live="polite">${this.result ? html`<p class="notice ${this.result.ok ? 'ok' : 'error'}">${this.result.text}</p>` : nothing}</div>
+        <div id="res" role="status" aria-live="polite">${this.result
+          ? this.result.title
+            ? html`<div class="notice receipt ${this.result.ok ? 'ok' : 'error'}" part="receipt"><b>${this.result.title}</b>${this.result.lines?.length ? html`<ul>${this.result.lines.map((l) => html`<li>${l}</li>`)}</ul>` : this.result.text}</div>`
+            : html`<p class="notice ${this.result.ok ? 'ok' : 'error'}">${this.result.text}</p>`
+          : nothing}</div>
       </form>
     </section>`;
+  }
+
+  /** Quick amounts: +100 / +1,000 / +10,000 sats for a market buy; 25 % / 50 % / all of the holding for a sell. */
+  private renderQuick(held: number) {
+    if (this.kind === 'market' && this.side === 'buy') {
+      return html`<div class="quick" part="quick">${[100n, 1_000n, 10_000n].map((s) => html`<button type="button" class="btn sm" @click=${() => this.quickAdd(s)}>+${this.money(s, { compact: true })}</button>`)}</div>`;
+    }
+    if (this.side === 'sell' && held > 0) {
+      const part = (f: number) => Math.floor(held * f * 100) / 100;
+      return html`<div class="quick" part="quick">
+        <button type="button" class="btn sm" @click=${() => this.set({ sharesIn: String(part(0.25)) }, 'shares')}>25%</button>
+        <button type="button" class="btn sm" @click=${() => this.set({ sharesIn: String(part(0.5)) }, 'shares')}>50%</button>
+        <button type="button" class="btn sm" @click=${() => this.set({ sharesIn: String(held) }, 'shares')}>${this.t('trade.all')}</button>
+      </div>`;
+    }
+    return nothing;
   }
 
   private renderOutcomePicker(m: Market, sel: ReturnType<PredyxTrade['selection']>) {

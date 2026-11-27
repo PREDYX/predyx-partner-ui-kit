@@ -121,7 +121,7 @@ describe('<predyx-market-card>', () => {
     expect(deepText(el)).toContain('No 38¢');
   });
 
-  it('featured variant has a Trade link; a resolved market marks the winner and disables picks', async () => {
+  it('featured variant has a Trade link; a resolved market shows the winner instead of picks', async () => {
     configure({ api: { fetch: backend({}).fn }, locale: 'en', stream: { pollMs: 0 } });
     const card = document.createElement('predyx-market-card');
     card.market = market(M1, 'Big question', { status: 'resolved', winningOutcomeId: 'y' });
@@ -133,7 +133,55 @@ describe('<predyx-market-card>', () => {
     expect(deepText(card)).toContain('✓ Yes');
     card.variant = 'quick';
     await settle(card);
-    expect(card.shadowRoot!.querySelectorAll('[aria-disabled="true"]')).toHaveLength(2);
+    expect(card.shadowRoot!.querySelector('[part="ended"]')?.textContent?.replace(/\s+/g, ' ').trim()).toBe('Resolved to Yes');
+    expect(card.shadowRoot!.querySelectorAll('a[part="outcome"]')).toHaveLength(0);
+  });
+
+  it('badges: a countdown in the last day, "N days left" in the last week, "New" in the first', async () => {
+    configure({ api: { fetch: backend({}).fn }, locale: 'en', stream: { pollMs: 0 } });
+    const badge = async (o: Partial<Market>) => {
+      const card = document.createElement('predyx-market-card');
+      card.market = market(M1, 'Q', { createdAt: '2020-01-01T00:00:00Z', ...o });
+      card.noChange = true;
+      document.body.append(card);
+      await settle(card);
+      return card.shadowRoot!.querySelector('[part="badge"]')?.textContent?.trim() ?? null;
+    };
+    expect(await badge({ endTime: new Date(Date.now() + 90 * 60_000 + 30_000).toISOString() })).toBe('1h 30m left');
+    expect(await badge({ endTime: new Date(Date.now() + 3 * 86_400_000 - 60_000).toISOString() })).toBe('3 days left');
+    expect(await badge({ createdAt: new Date().toISOString() })).toBe('New');
+    expect(await badge({})).toBeNull();
+  });
+
+  it('watchlist: the bookmark toggles the market in this browser', async () => {
+    localStorage.removeItem('predyx-watchlist');
+    configure({ api: { fetch: backend({}).fn }, locale: 'en', stream: { pollMs: 0 } });
+    const card = document.createElement('predyx-market-card');
+    card.market = market(M1, 'Q');
+    document.body.append(card);
+    await settle(card);
+    const btn = card.shadowRoot!.querySelector('button[part="watch"]') as HTMLButtonElement;
+    btn.click();
+    await settle(card);
+    expect(JSON.parse(localStorage.getItem('predyx-watchlist')!)).toEqual([M1]);
+    expect(btn.getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('quick-trade opens the trade panel in a dialog instead of following the link', async () => {
+    configure({ api: { fetch: backend({ '/me': 401 }).fn }, locale: 'en', stream: { pollMs: 0 } });
+    const card = document.createElement('predyx-market-card');
+    card.market = market(M1, 'Q');
+    card.prices = PRICES;
+    card.variant = 'quick';
+    card.href = '/m/{id}';
+    card.quickTrade = true;
+    document.body.append(card);
+    await settle(card);
+    const dialog = card.shadowRoot!.querySelector('dialog') as HTMLDialogElement & { showModal?: () => void };
+    dialog.showModal ??= () => dialog.setAttribute('open', '');
+    (card.shadowRoot!.querySelector('button[part="outcome"]') as HTMLButtonElement).click();
+    await settle(card);
+    expect(card.shadowRoot!.querySelector('predyx-trade')?.outcomeId).toBe('y');
   });
 });
 

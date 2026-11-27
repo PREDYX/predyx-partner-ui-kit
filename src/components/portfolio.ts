@@ -1,6 +1,7 @@
 import { css, html, nothing } from 'lit';
 import { KitError } from '../core/api.js';
 import type { StringKey } from '../core/i18n.js';
+import { isAccountEvent, marketOf, type SiteEvent } from '../core/site-events.js';
 import { isOpenOrder, type Market, type Me, type Order, type Position, type Prices } from '../core/types.js';
 import { Unit } from '../core/units.js';
 import { primitives, tokens } from '../styles/shared.js';
@@ -31,6 +32,8 @@ interface Data {
 export class PredyxPortfolio extends KitElement {
   static override properties = {
     tab: { type: String, reflect: true },
+    filter: { type: String },
+    search: { state: true },
     marketHref: { type: String, attribute: 'market-href' },
     maxOrderMarkets: { type: Number, attribute: 'max-order-markets' },
     data: { state: true },
@@ -40,6 +43,9 @@ export class PredyxPortfolio extends KitElement {
   };
 
   declare tab: Tab;
+  /** Positions shown: open (default), resolved (settled) or all. */
+  declare filter: 'open' | 'resolved' | 'all';
+  declare search: string;
   declare marketHref: string | undefined;
   declare maxOrderMarkets: number;
   declare data: Load<Data | null>;
@@ -56,6 +62,8 @@ export class PredyxPortfolio extends KitElement {
   constructor() {
     super();
     this.tab = 'positions';
+    this.filter = 'open';
+    this.search = '';
     this.maxOrderMarkets = 30;
     this.data = { state: 'idle' };
     this.confirming = null;
@@ -131,6 +139,21 @@ export class PredyxPortfolio extends KitElement {
         flex-wrap: wrap;
         justify-content: flex-end;
       }
+      .pos-bar {
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--p-space);
+        align-items: center;
+        justify-content: space-between;
+        margin-bottom: var(--p-space);
+      }
+      .pos-bar .tabs {
+        min-width: 0;
+      }
+      .pos-bar .input {
+        max-width: 240px;
+        min-height: 34px;
+      }
       .table-wrap {
         overflow-x: auto;
       }
@@ -199,6 +222,16 @@ export class PredyxPortfolio extends KitElement {
     void this.load();
   }
 
+  protected override get wantsSiteEvents(): boolean {
+    return true;
+  }
+
+  protected override onSiteEvent(e: SiteEvent): void {
+    if (!isAccountEvent(e) && !marketOf(e)) return;
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = setTimeout(() => void this.load(true), 500);
+  }
+
   /** Reloads balance, positions and orders. `quiet` keeps the current view while loading. */
   async load(quiet = false): Promise<void> {
     const seq = ++this.seq;
@@ -207,7 +240,7 @@ export class PredyxPortfolio extends KitElement {
     try {
       const [me, pos, list] = await Promise.all([
         api.me(),
-        api.positions({ status: 'open', limit: 100 }),
+        api.positions({ status: 'all', limit: 100 }),
         api.markets({ status: 'all', limit: 200 }).catch(() => ({ markets: [] as Market[], nextCursor: null })),
       ]);
       const markets = new Map((list.markets ?? []).map((m) => [m.marketId, m]));
@@ -305,7 +338,9 @@ export class PredyxPortfolio extends KitElement {
     if (!d) return html`<div class="state" part="signed-out"><p>${this.t('portfolio.signIn')}</p></div>`;
     let value = 0n;
     let cost = 0n;
-    for (const p of d.positions) {
+    const settled = (p: Position) => !!p.marketResolved || d.markets.get(p.marketId)?.status === 'resolved';
+    const open = d.positions.filter((p) => !settled(p));
+    for (const p of open) {
       const v = Unit.sharesValueSats(Number(p.shares), this.priceFor(d, p.marketId, p.outcomeId) ?? 0);
       value += v;
       if (p.costBasisSats) cost += BigInt(p.costBasisSats);
@@ -339,7 +374,7 @@ export class PredyxPortfolio extends KitElement {
             tabindex=${this.tab === tb ? '0' : '-1'}
             @click=${() => (this.tab = tb)}
           >
-            ${this.t(`portfolio.${tb}` as StringKey)}<span class="count">${tb === 'positions' ? d.positions.length : d.orders.length}</span>
+            ${this.t(`portfolio.${tb}` as StringKey)}<span class="count">${tb === 'positions' ? open.length : d.orders.length}</span>
           </button>`,
         )}
       </div>
@@ -349,16 +384,27 @@ export class PredyxPortfolio extends KitElement {
   }
 
   private renderPositions(d: Data) {
-    if (!d.positions.length) return html`<div class="state" part="empty"><p>${this.t('portfolio.noPositions')}</p></div>`;
-    return html`<div class="table-wrap"><table part="positions">
+    const settled = (p: Position) => !!p.marketResolved || d.markets.get(p.marketId)?.status === 'resolved';
+    const q = this.search.trim().toLocaleLowerCase(this.loc);
+    const list = d.positions.filter(
+      (p) => (this.filter === 'all' || (this.filter === 'resolved') === settled(p)) && (!q || (d.markets.get(p.marketId)?.title ?? '').toLocaleLowerCase(this.loc).includes(q)),
+    );
+    const bar = html`<div class="pos-bar" part="filters">
+      <div class="tabs sm" role="group" aria-label=${this.t('portfolio.positions')}>
+        ${(['open', 'resolved', 'all'] as const).map((x) => html`<button type="button" aria-pressed=${this.filter === x ? 'true' : 'false'} @click=${() => (this.filter = x)}>${this.t(`portfolio.filter.${x}` as StringKey)}</button>`)}
+      </div>
+      <input class="input" type="search" aria-label=${this.t('portfolio.search')} placeholder=${this.t('portfolio.search')} .value=${this.search} @input=${(e: Event) => (this.search = (e.target as HTMLInputElement).value)} />
+    </div>`;
+    if (!list.length) return html`${bar}<div class="state" part="empty"><p>${this.t('portfolio.noPositions')}</p></div>`;
+    return html`${bar}<div class="table-wrap"><table part="positions">
       <thead>
         <tr>
           <th>${this.t('portfolio.market')}</th><th>${this.t('portfolio.outcome')}</th><th class="r">${this.t('portfolio.shares')}</th>
-          <th class="r">${this.t('portfolio.avgPrice')}</th><th class="r">${this.t('portfolio.price')}</th><th class="r">${this.t('portfolio.value')}</th><th class="r">${this.t('portfolio.pnl')}</th>
+          <th class="r">${this.t('portfolio.avgPrice')}</th><th class="r">${this.t('portfolio.price')}</th><th class="r">${this.t('portfolio.value')}</th><th class="r">${this.t('portfolio.toWin')}</th><th class="r">${this.t('portfolio.pnl')}</th>
         </tr>
       </thead>
       <tbody>
-        ${d.positions.map((p) => {
+        ${list.map((p) => {
           const m = d.markets.get(p.marketId);
           const shares = Number(p.shares);
           const price = this.priceFor(d, p.marketId, p.outcomeId);
@@ -374,7 +420,8 @@ export class PredyxPortfolio extends KitElement {
             <td class="r num" data-label=${this.t('portfolio.avgPrice')}>${this.price(avg)}</td>
             <td class="r num" data-label=${this.t('portfolio.price')}>${this.price(price)}</td>
             <td class="r num" data-label=${this.t('portfolio.value')}>${price === null ? '—' : this.money(value)}</td>
-            <td class="r num ${pnl === null ? '' : pnl >= 0n ? 'pos' : 'neg'}" data-label=${this.t('portfolio.pnl')}>${pnl === null ? '—' : this.money(pnl, { signed: true })}</td>
+            <td class="r num" data-label=${this.t('portfolio.toWin')}>${m?.status === 'resolved' ? html`<span class=${price === 1 ? 'pos' : 'muted'}>${this.t(price === 1 ? 'portfolio.status.won' : 'portfolio.status.lost')}</span>` : this.money(Unit.sharesValueSats(shares, 1))}</td>
+            <td class="r num ${pnl === null ? '' : pnl >= 0n ? 'pos' : 'neg'}" data-label=${this.t('portfolio.pnl')}>${pnl === null ? '—' : html`${this.money(pnl, { signed: true })}${cost && cost > 0n ? html`<span class="small"> (${pnl >= 0n ? '+' : '−'}${Math.abs((Number(pnl) / Number(cost)) * 100).toLocaleString(this.loc, { maximumFractionDigits: 1 })}%)</span>` : nothing}`}</td>
           </tr>`;
         })}
       </tbody>

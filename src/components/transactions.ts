@@ -2,8 +2,15 @@ import { css, html, nothing } from 'lit';
 import { KitError } from '../core/api.js';
 import type { StringKey } from '../core/i18n.js';
 import type { Market, Transaction } from '../core/types.js';
+import { isAccountEvent, marketOf, type SiteEvent } from '../core/site-events.js';
 import { primitives, tokens } from '../styles/shared.js';
 import { define, KitElement, pool, type Load } from './base.js';
+
+type Kind = 'all' | 'trades' | 'orders' | 'payouts' | 'balance';
+const KINDS: Kind[] = ['all', 'trades', 'orders', 'payouts', 'balance'];
+/** Groups transaction types for the filter. */
+const kindOf = (type: string): Kind =>
+  type.startsWith('trade') ? 'trades' : type.startsWith('order') ? 'orders' : /payout|refund|win/.test(type) ? 'payouts' : 'balance';
 
 /**
  * `<predyx-transactions>`: the signed-in user's money movements (balance from the site, trades,
@@ -22,6 +29,7 @@ export class PredyxTransactions extends KitElement {
     marketHref: { type: String, attribute: 'market-href' },
     heading: { type: String },
     noHeader: { type: Boolean, attribute: 'no-header' },
+    kind: { state: true },
     data: { state: true },
   };
 
@@ -29,12 +37,14 @@ export class PredyxTransactions extends KitElement {
   declare marketHref: string | undefined;
   declare heading: string | undefined;
   declare noHeader: boolean;
+  declare kind: Kind;
   declare data: Load<{ list: Transaction[]; markets: Map<string, Market> } | 'signed-out' | 'unavailable'>;
 
   constructor() {
     super();
     this.limit = 25;
     this.noHeader = false;
+    this.kind = 'all';
     this.data = { state: 'idle' };
   }
 
@@ -51,6 +61,28 @@ export class PredyxTransactions extends KitElement {
       }
       a {
         color: inherit;
+      }
+      .chips {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        margin-bottom: var(--p-space);
+      }
+      .chip {
+        min-height: 30px;
+        padding: 0 12px;
+        border-radius: 999px;
+        border: 1px solid var(--p-border);
+        background: var(--p-surface);
+        cursor: pointer;
+        font-size: 0.85em;
+        font-weight: 600;
+        color: var(--p-muted);
+      }
+      .chip[aria-pressed='true'] {
+        background: var(--p-primary);
+        border-color: var(--p-primary);
+        color: var(--p-on-primary);
       }
       td.when {
         font-family: var(--p-font-mono);
@@ -70,8 +102,21 @@ export class PredyxTransactions extends KitElement {
     void this.load();
   }
 
-  async load(): Promise<void> {
-    this.data = { state: 'loading' };
+  protected override get wantsSiteEvents(): boolean {
+    return true;
+  }
+
+  protected override onSiteEvent(e: SiteEvent): void {
+    if (isAccountEvent(e)) {
+      if (this.soon) clearTimeout(this.soon);
+      this.soon = setTimeout(() => void this.load(true), 500);
+    }
+  }
+
+  private soon: ReturnType<typeof setTimeout> | null = null;
+
+  async load(quiet = false): Promise<void> {
+    if (!quiet || this.data.state !== 'ready') this.data = { state: 'loading' };
     try {
       const page = await this.api.transactions({ limit: this.limit });
       const list = page.transactions ?? [];
@@ -106,10 +151,15 @@ export class PredyxTransactions extends KitElement {
     if (d === 'signed-out') return html`<div class="state" part="signed-out"><p>${this.t('tx.signIn')}</p></div>`;
     if (d === 'unavailable') return html`<div class="state" part="unavailable"><p>${this.t('tx.unavailable')}</p></div>`;
     if (!d.list.length) return html`<div class="state" part="empty"><p>${this.t('tx.empty')}</p></div>`;
-    return html`<div class="card" style="padding:0"><div class="table-wrap"><table part="transactions">
+    const shown = d.list.filter((t) => this.kind === 'all' || kindOf(t.type) === this.kind);
+    const bar = html`<div class="chips" role="group" aria-label=${this.t('tx.filter')} part="filters">
+      ${KINDS.map((k) => html`<button type="button" class="chip" aria-pressed=${this.kind === k ? 'true' : 'false'} @click=${() => (this.kind = k)}>${this.t(`tx.filter.${k}` as StringKey)}</button>`)}
+    </div>`;
+    if (!shown.length) return html`${bar}<div class="state" part="empty"><p>${this.t('tx.empty')}</p></div>`;
+    return html`${bar}<div class="card" style="padding:0"><div class="table-wrap"><table part="transactions">
       <thead><tr><th>${this.t('tx.when')}</th><th>${this.t('tx.type')}</th><th>${this.t('tx.market')}</th><th class="r">${this.t('tx.amount')}</th></tr></thead>
       <tbody>
-        ${d.list.map((t) => {
+        ${shown.map((t) => {
           const m = t.marketId ? d.markets.get(t.marketId) : undefined;
           const amount = String(t.amountSats ?? '0');
           const neg = amount.startsWith('-');

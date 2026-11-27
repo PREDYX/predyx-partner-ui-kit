@@ -3,6 +3,7 @@ import { KitError, type PredyxApi } from '../core/api.js';
 import { getKit, onKitChange, type Kit } from '../core/config.js';
 import { formatDate, formatMoney, formatPrice, formatRelative, formatShares, type MoneyOptions } from '../core/format.js';
 import type { StringKey } from '../core/i18n.js';
+import type { SiteEvent } from '../core/site-events.js';
 import { modeOf, parseTheme, themeVars, type ThemeInput } from '../core/theme.js';
 import type { MarketStatus } from '../core/types.js';
 
@@ -31,6 +32,7 @@ export class KitElement extends LitElement {
   protected kit: Kit = getKit();
   private ownApi: PredyxApi | null = null;
   private offKit: (() => void) | null = null;
+  private offEvents: (() => void) | null = null;
   private appliedVars: string[] = [];
   /** Set when the unit's rate source failed; money shows a placeholder. */
   protected unitError = false;
@@ -41,15 +43,32 @@ export class KitElement extends LitElement {
     this.offKit = onKitChange((k) => {
       this.kit = k;
       this.unitError = false;
+      this.listenSiteEvents();
       this.onKitChanged();
     });
+    this.listenSiteEvents();
     void this.refreshUnit();
   }
+
+  private listenSiteEvents(): void {
+    this.offEvents?.();
+    this.offEvents = this.wantsSiteEvents ? this.kit.events.on((e) => this.onSiteEvent(e)) : null;
+  }
+
+  /** Subclasses that react to live account / market events set this and override onSiteEvent. */
+  protected get wantsSiteEvents(): boolean {
+    return false;
+  }
+
+  /** A live event from the partner's backend (configure({ events })). */
+  protected onSiteEvent(_e: SiteEvent): void {}
 
   override disconnectedCallback(): void {
     super.disconnectedCallback();
     this.offKit?.();
     this.offKit = null;
+    this.offEvents?.();
+    this.offEvents = null;
   }
 
   /** Settings changed (configure() called again). Default: re-read the rate and re-render. */

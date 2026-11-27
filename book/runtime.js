@@ -2,7 +2,7 @@
 // under /book/<case>/...) and the kit's configuration. Inlined into dist/book/index.html by
 // scripts/book.ts. Sample data only; nothing leaves the page.
 (() => {
-  const { configure } = window.PredyxKit;
+  const { configure, getKit } = window.PredyxKit;
 
   // ------------------------------------------------------------------ sample data
 
@@ -12,6 +12,7 @@
   const SNOW = '6f1d2c4e-8a0b-4c3d-9e2f-0a1b2c3d4e04';
   const PAUSED = '6f1d2c4e-8a0b-4c3d-9e2f-0a1b2c3d4e05';
   const RESOLVED = '6f1d2c4e-8a0b-4c3d-9e2f-0a1b2c3d4e06';
+  const SOON = '6f1d2c4e-8a0b-4c3d-9e2f-0a1b2c3d4e07';
   const day = 86_400_000;
   const now = Date.now();
   const iso = (ms) => new Date(ms).toISOString();
@@ -37,6 +38,7 @@
     ] }),
     market({ marketId: SNOW, title: 'Will it snow in the capital before New Year?', categories: ['weather'], type: 'binary', endTime: iso(now + 12 * day), outcomes: yn(SNOW), volumeSats: '640000', traderCount: 51 }),
     market({ marketId: PAUSED, title: 'Will the new bridge open in May?', categories: ['city'], type: 'binary', status: 'paused', endTime: iso(now + 160 * day), outcomes: yn(PAUSED), volumeSats: '210000', traderCount: 17 }),
+    market({ marketId: SOON, title: 'Will the match start on time tonight?', categories: ['sports'], type: 'binary', endTime: iso(now + 5 * 3_600_000 + 20 * 60_000), outcomes: yn(SOON), volumeSats: '95000', traderCount: 23, createdAt: iso(now - 2 * day) }),
     market({ marketId: RESOLVED, title: 'Did the launch happen before 1 November?', categories: ['science'], type: 'binary', status: 'resolved', endTime: iso(now - 26 * day), outcomes: yn(RESOLVED), winningOutcomeId: `${RESOLVED}-y`, volumeSats: '2050000', traderCount: 140 }),
   ];
   const byId = new Map(markets.map((m) => [m.marketId, m]));
@@ -47,6 +49,7 @@
     [ECON]: { 'o-cuts-0': 0.18, 'o-cuts-12': 0.47, 'o-cuts-3': 0.29, 'o-cuts-x': 0.06 },
     [SNOW]: { [`${SNOW}-y`]: 0.71, [`${SNOW}-n`]: 0.29 },
     [PAUSED]: { [`${PAUSED}-y`]: 0.33, [`${PAUSED}-n`]: 0.67 },
+    [SOON]: { [`${SOON}-y`]: 0.81, [`${SOON}-n`]: 0.19 },
   };
   const prices = (id) => {
     const m = byId.get(id);
@@ -136,6 +139,11 @@
       if (parts[2] === 'prices') return json(200, prices(mk.marketId));
       if (parts[2] === 'chart') return json(200, chart(mk.marketId, q.get('period') ?? '1d'));
       if (parts[2] === 'orderbook') return json(200, book(mk.marketId, q.get('outcomeId')));
+      if (parts[2] === 'trades') {
+        const ids = mk.outcomes.map((o) => o.outcomeId);
+        const trades = Array.from({ length: 8 }, (_, i) => ({ marketId: mk.marketId, tradeId: `t-${i}`, side: i % 3 ? 'buy' : 'sell', outcomeId: ids[i % ids.length], shares: 500 + i * 137, price: (basePrices[mk.marketId] ?? {})[ids[i % ids.length]] ?? 0.5, amountSats: String(300 + i * 90), trader: `pu_${(0x3a7f10 + i * 4099).toString(16)}`, at: iso(now - i * 7 * 60_000) }));
+        return json(200, { trades });
+      }
     }
     if (parts[0] === 'me') {
       if (mode === 'guest') return json(401, { error: 'not_signed_in' });
@@ -182,6 +190,16 @@
     el.market = byId.get(el.dataset.market);
     el.prices = prices(el.dataset.market);
   }
+
+  // Sample live events for <predyx-notifications> (a real site gets them from its /events).
+  document.addEventListener('click', (e) => {
+    if (!(e.target instanceof Element) || !e.target.closest('[data-demo="notify"]')) return;
+    const ev = getKit().events;
+    ev.dispatch({ type: 'trade.filled', data: { externalUserId: 'sample-user', marketId: BIN, side: 'buy', shares: 3226, amountSats: '2000' } });
+    setTimeout(() => ev.dispatch({ type: 'payout.credited', data: { externalUserId: 'sample-user', marketId: RESOLVED, amountSats: '9800' } }), 600);
+    setTimeout(() => ev.dispatch({ type: 'balance.allocated', data: { externalUserId: 'sample-user', amountSats: '50000' } }), 1200);
+    setTimeout(() => ev.dispatch({ type: 'market.resolved', data: { marketId: SNOW, winningOutcomeId: `${SNOW}-n` } }), 1800);
+  });
 
   // Links in the examples go nowhere; say what would happen instead.
   document.addEventListener('click', (e) => {
