@@ -6,7 +6,7 @@
 export { configure, getKit, onKitChange, resetKit, type Kit, type KitOptions } from './core/config.js';
 export { PredyxApi, KitError, newIdempotencyKey, buildUrl, type ApiOptions } from './core/api.js';
 export { Unit, SATS_PER_SHARE, type UnitConfig } from './core/units.js';
-export { formatMoney, formatPrice, formatShares, formatDecimal, formatDate, formatRelative, percentToPrice } from './core/format.js';
+export { formatMoney, formatPrice, formatShares, formatDecimal, formatDate, formatRelative, percentToPrice, type PriceFormat } from './core/format.js';
 export { I18n, en, tr, type StringKey, type Strings, type StringOverrides } from './core/i18n.js';
 export { PriceFeed, DEFAULT_STREAM_URL, type StreamOptions, type IoLike, type SocketLike, type PublicTrade, type FeedMode } from './core/stream.js';
 export { themeVars, parseTheme, type ThemeInput, type ThemeObject } from './core/theme.js';

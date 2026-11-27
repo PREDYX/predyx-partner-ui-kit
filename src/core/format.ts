@@ -73,11 +73,15 @@ export function formatMoney(sats: bigint | string | number, unit: Unit, locale: 
   return `${sign}${num} ${label}`;
 }
 
-/** 0.623 -> "62%", 0.004 -> "0.4%"; null -> "—". One decimal only below 1% and above 99%. */
-export function formatPrice(p: number | null | undefined, locale: string): string {
+/** How prices (0..1) are shown: as a chance ("62%") or as the price of a share in cents ("62¢"). */
+export type PriceFormat = 'percent' | 'cents';
+
+/** 0.623 -> "62%" (cents: "62¢"), 0.004 -> "0.4%"; null -> "—". One decimal only below 1 and above 99. */
+export function formatPrice(p: number | null | undefined, locale: string, format: PriceFormat = 'percent'): string {
   if (p === null || p === undefined || !Number.isFinite(p)) return '—';
   const pct = p * 100;
   const digits = (pct > 0 && pct < 1) || (pct > 99 && pct < 100) ? 1 : 0;
+  if (format === 'cents') return `${nf(locale, { minimumFractionDigits: 0, maximumFractionDigits: digits }).format(pct)}¢`;
   return nf(locale, { style: 'percent', minimumFractionDigits: 0, maximumFractionDigits: digits }).format(p);
 }
 

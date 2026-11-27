@@ -1,5 +1,5 @@
 import { css, html, LitElement, nothing, svg } from 'lit';
-import { formatPrice } from '../core/format.js';
+import { formatPrice, type PriceFormat } from '../core/format.js';
 import { define } from './base.js';
 
 export interface ChartSeries {
@@ -24,6 +24,7 @@ export class PredyxChart extends LitElement {
     locale: { type: String },
     label: { type: String },
     emptyText: { type: String, attribute: 'empty-text' },
+    priceFormat: { type: String, attribute: 'price-format' },
     width: { state: true },
     cursor: { state: true },
   };
@@ -32,6 +33,7 @@ export class PredyxChart extends LitElement {
   declare locale: string;
   declare label: string;
   declare emptyText: string;
+  declare priceFormat: PriceFormat;
   declare width: number;
   declare cursor: number | null;
   private ro: ResizeObserver | null = null;
@@ -42,6 +44,7 @@ export class PredyxChart extends LitElement {
     this.locale = 'en';
     this.label = '';
     this.emptyText = '';
+    this.priceFormat = 'percent';
     this.width = 600;
     this.cursor = null;
   }
@@ -196,7 +199,7 @@ export class PredyxChart extends LitElement {
       >
         ${ticks.map(
           (v) => svg`<line class="grid" x1=${PAD.left} x2=${W - PAD.right} y1=${y(v)} y2=${y(v)}></line>
-            <text class="axis" x=${W - PAD.right + 6} y=${y(v) + 4}>${formatPrice(v, this.locale)}</text>`,
+            <text class="axis" x=${W - PAD.right + 6} y=${y(v) + 4}>${formatPrice(v, this.locale, this.priceFormat)}</text>`,
         )}
         ${xTicks.map((t, i) => svg`<text class="axis" x=${x(t)} y=${H - 6} text-anchor=${i === 0 ? 'start' : i === xTicks.length - 1 ? 'end' : 'middle'}>${timeFmt.format(new Date(t * 1000))}</text>`)}
         ${series.map((s) => svg`<path d=${path(s)} fill="none" stroke=${s.color} stroke-width="2" stroke-linejoin="round" stroke-linecap="round"></path>`)}
@@ -211,7 +214,7 @@ export class PredyxChart extends LitElement {
       ${ct !== undefined
         ? html`<div class="tip" style="left:${Math.min(Math.max(x(ct) / W, 0.15), 0.85) * 100}%" aria-live="polite">
             <div>${new Intl.DateTimeFormat(this.locale, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(ct * 1000))}</div>
-            ${series.map((s) => html`<div><span class="sw" style="background:${s.color}"></span>${s.label} <b>${formatPrice(this.valueAt(s, ct), this.locale)}</b></div>`)}
+            ${series.map((s) => html`<div><span class="sw" style="background:${s.color}"></span>${s.label} <b>${formatPrice(this.valueAt(s, ct), this.locale, this.priceFormat)}</b></div>`)}
           </div>`
         : nothing}
     `;

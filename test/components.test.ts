@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import '../src/index.ts';
 import { configure, resetKit } from '../src/core/config.ts';
 import type { Market } from '../src/core/types.ts';
+import { themeVars } from '../src/core/theme.ts';
 
 const market = (id: string, title: string): Market => ({
   marketId: id,
@@ -56,5 +57,42 @@ describe('<predyx-markets>', () => {
     expect(text).toContain('Will it snow?');
     expect(text).toContain('62%');
     expect(urls.every((u) => u.startsWith('/predyx/'))).toBe(true);
+  });
+});
+
+describe('theming hooks', () => {
+  const pricesFetch = () =>
+    vi.fn(async (u: RequestInfo | URL) => {
+      const url = String(u);
+      if (url.startsWith('/predyx/markets?')) return Response.json({ markets: [market(M1, 'Will it snow?')], nextCursor: null });
+      if (url === `/predyx/markets/${M1}/prices`) return Response.json({ marketId: M1, outcomes: [{ outcomeId: 'y', price: 0.62 }, { outcomeId: 'n', price: 0.38 }], updatedAt: null });
+      return Response.json({ error: 'not_found' }, { status: 404 });
+    });
+
+  it('priceFormat "cents" shows share prices in cents', async () => {
+    configure({ api: { fetch: pricesFetch() as typeof fetch }, locale: 'en', stream: { pollMs: 0 }, priceFormat: 'cents' });
+    const el = document.createElement('predyx-markets');
+    document.body.append(el);
+    await settle(el);
+    const text = el.shadowRoot!.textContent!.replace(/\s+/g, ' ');
+    expect(text).toContain('62¢');
+    expect(text).not.toContain('62%');
+  });
+
+  it('<predyx-config price-format="cents"> sets the same option', async () => {
+    const cfg = document.createElement('predyx-config');
+    cfg.setAttribute('price-format', 'cents');
+    document.body.append(cfg);
+    const { getKit } = await import('../src/core/config.ts');
+    expect(getKit().priceFormat).toBe('cents');
+  });
+
+  it('default stays percent', async () => {
+    const { getKit } = await import('../src/core/config.ts');
+    expect(getKit().priceFormat).toBe('percent');
+  });
+
+  it('fontMono maps to --predyx-font-mono, used by numbers', () => {
+    expect(themeVars({ fontMono: "'IBM Plex Mono', monospace" })['--predyx-font-mono']).toBe("'IBM Plex Mono', monospace");
   });
 });

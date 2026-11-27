@@ -454,7 +454,7 @@ export class PredyxMarket extends KitElement {
           <span class="sw" style="background:${seriesColor(i)}" aria-hidden="true"></span>
           <span class="oc-title">${o.title} ${o.frozen ? html`<span class="badge paused">${this.t('market.frozen')}</span>` : nothing}
             ${won ? html`<span class="badge open">${this.t('market.winner')}</span>` : nothing}</span>
-          <span class="oc-price" aria-label="${this.price(this.priceOf(o.outcomeId))} ${this.t('market.chance')}">${m.status === 'resolved' ? (won ? '100%' : '0%') : this.price(this.priceOf(o.outcomeId))}</span>
+          <span class="oc-price" aria-label="${this.price(this.priceOf(o.outcomeId))} ${this.t('market.chance')}">${m.status === 'resolved' ? this.price(won ? 1 : 0) : this.price(this.priceOf(o.outcomeId))}</span>
         </label>`;
       })}
     </fieldset>`;
@@ -490,7 +490,7 @@ export class PredyxMarket extends KitElement {
       ${this.chart.state === 'error'
         ? this.renderError(this.chart.error, () => void this.loadChart())
         : this.chart.state === 'ready'
-          ? html`<predyx-chart .series=${series} .locale=${this.loc} .label=${summary || this.t('market.chartEmpty')} .emptyText=${this.t('market.chartEmpty')}></predyx-chart>
+          ? html`<predyx-chart .series=${series} .locale=${this.loc} .priceFormat=${this.kit.priceFormat} .label=${summary || this.t('market.chartEmpty')} .emptyText=${this.t('market.chartEmpty')}></predyx-chart>
               ${series.length > 1 && series.some((s) => s.points.length)
                 ? html`<div class="legend" aria-hidden="true">${series.map((s) => html`<span><span class="sw" style="background:${s.color}"></span>${s.label}</span>`)}</div>`
                 : nothing}`

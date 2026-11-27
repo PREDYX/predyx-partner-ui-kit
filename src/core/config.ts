@@ -1,4 +1,5 @@
 import { PredyxApi, type ApiOptions } from './api.js';
+import type { PriceFormat } from './format.js';
 import { I18n, type StringOverrides } from './i18n.js';
 import { PriceFeed, type StreamOptions } from './stream.js';
 import type { ThemeInput } from './theme.js';
@@ -24,6 +25,8 @@ export interface KitOptions {
   theme?: ThemeInput;
   /** Smallest market buy, in sats (bridge minimum). Default 100. */
   minTradeSats?: number;
+  /** Prices as a chance (`percent`, "62%", the default) or as the share price in cents (`cents`, "62¢"). */
+  priceFormat?: PriceFormat;
 }
 
 export interface Kit {
@@ -34,6 +37,7 @@ export interface Kit {
   readonly locale: string;
   readonly theme: ThemeInput | null;
   readonly minTradeSats: bigint;
+  readonly priceFormat: PriceFormat;
   /** Increases on every configure(); components use it to know they must reload. */
   readonly version: number;
 }
@@ -59,6 +63,7 @@ function build(o: KitOptions, previous: Kit | null): Kit {
     locale: o.locale ?? pageLocale(),
     theme: o.theme ?? null,
     minTradeSats: BigInt(Math.max(1, Math.floor(o.minTradeSats ?? 100))),
+    priceFormat: o.priceFormat === 'cents' ? 'cents' : 'percent',
     version: ++version,
   };
 }

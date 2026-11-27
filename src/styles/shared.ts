@@ -43,6 +43,7 @@ export const tokens = css`
     --p-radius-sm: calc(var(--p-radius) * 0.6);
     --p-space: var(--predyx-space, 8px);
     --p-font: var(--predyx-font-family, inherit);
+    --p-font-mono: var(--predyx-font-mono, inherit);
     --p-font-size: var(--predyx-font-size, 15px);
 
     display: block;
@@ -138,6 +139,7 @@ export const primitives = css`
   }
   .num {
     font-variant-numeric: tabular-nums;
+    font-family: var(--p-font-mono);
   }
   .pos {
     color: var(--p-positive);

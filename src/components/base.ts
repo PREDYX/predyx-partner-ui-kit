@@ -105,7 +105,7 @@ export class KitElement extends LitElement {
   }
 
   protected price(p: number | null | undefined): string {
-    return formatPrice(p, this.loc);
+    return formatPrice(p, this.loc, this.kit.priceFormat);
   }
 
   protected shares(n: number | null | undefined): string {

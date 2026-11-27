@@ -44,6 +44,24 @@ Or, without JavaScript: `<predyx-config base-url="/predyx" publishable-key="pub_
 | `url` | `https://stream.predyx.com` | Change it only for a local stand-in (tests, the demo). |
 | `pollMs` | `10000` | Polling interval when not live; `0` turns polling off. |
 
+## Prices and theme
+
+`priceFormat: 'cents'` shows prices as the price of a share (`62¢`) instead of a chance (`62%`, the default); `<predyx-config price-format="cents">` does the same.
+
+Every component reads CSS custom properties, so a site can theme the kit with plain CSS on any ancestor (or a `theme` object, which sets the same properties):
+
+```css
+:root {
+  --predyx-color-primary: #0ec06e; --predyx-color-on-primary: #06130c;
+  --predyx-color-bg: #0d0e12; --predyx-color-surface: #14161c; --predyx-color-surface-alt: #1b1d24;
+  --predyx-color-text: #e8eaed; --predyx-color-muted: #8a8f98; --predyx-color-border: #24262e;
+  --predyx-color-positive: #0ec06e; --predyx-color-negative: #f04452;
+  --predyx-chart-1: #4c8dff; /* … up to --predyx-chart-8 */
+  --predyx-radius: 8px; --predyx-font-family: Helvetica, Arial, sans-serif;
+  --predyx-font-mono: 'IBM Plex Mono', monospace; /* numbers: prices, amounts, shares */
+}
+```
+
 Amounts on the wire are whole sats as strings. `unit` controls what users see (sats, your coin, a currency); conversion uses the SDK's `DisplayUnit` rules (always rounded down).
 
 ## Development

@@ -11,12 +11,12 @@ import { define } from './base.js';
  *                  publishable-key="pub_…" theme='{"primary":"#ff6a00"}'></predyx-config>
  *
  * Attributes: base-url, locale, unit-code, unit-rate (sats per unit), unit-decimals,
- * unit-symbol, publishable-key, stream-url, poll-ms, theme, strings (JSON, same shape as
+ * unit-symbol, publishable-key, stream-url, poll-ms, price-format (percent | cents), theme, strings (JSON, same shape as
  * `configure({ strings })`). The live stream also needs `window.io` (socket.io-client's global
  * build) or a `configure({ stream: { io } })` call. Renders nothing.
  */
 export class PredyxConfig extends HTMLElement {
-  static observedAttributes = ['base-url', 'locale', 'unit-code', 'unit-rate', 'unit-decimals', 'unit-symbol', 'publishable-key', 'stream-url', 'poll-ms', 'theme', 'strings'];
+  static observedAttributes = ['base-url', 'locale', 'unit-code', 'unit-rate', 'unit-decimals', 'unit-symbol', 'publishable-key', 'stream-url', 'poll-ms', 'price-format', 'theme', 'strings'];
 
   connectedCallback(): void {
     this.style.display = 'none';
@@ -45,6 +45,7 @@ export class PredyxConfig extends HTMLElement {
       unit: a('unit-code') ? { code: a('unit-code'), satsPerUnit: a('unit-rate') ?? '1', decimals: num('unit-decimals'), symbol: a('unit-symbol') } : undefined,
       stream: a('publishable-key') || a('poll-ms') ? { publishableKey: a('publishable-key'), url: a('stream-url'), pollMs: num('poll-ms'), io: typeof io === 'function' ? io : undefined } : undefined,
       theme: parseTheme(a('theme')) ?? undefined,
+      priceFormat: a('price-format') === 'cents' ? 'cents' : a('price-format') === 'percent' ? 'percent' : undefined,
       strings,
     });
   }

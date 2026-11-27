@@ -27,6 +27,8 @@ export interface ThemeObject {
   chart?: string[];
   radius?: string;
   fontFamily?: string;
+  /** Font for numbers (prices, amounts, shares). Default: the text font. */
+  fontMono?: string;
   fontSize?: string;
   /** Spacing unit; paddings are multiples of it. */
   space?: string;
@@ -49,6 +51,7 @@ const VARS: Record<Exclude<keyof ThemeObject, 'mode' | 'chart'>, string> = {
   focus: '--predyx-color-focus',
   radius: '--predyx-radius',
   fontFamily: '--predyx-font-family',
+  fontMono: '--predyx-font-mono',
   fontSize: '--predyx-font-size',
   space: '--predyx-space',
 };

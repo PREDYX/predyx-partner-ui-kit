@@ -85,6 +85,14 @@ describe('prices, shares, dates', () => {
     expect(formatPrice(null, 'en')).toBe('—');
     expect(formatPrice(0.5, 'tr')).toBe('%50');
   });
+  it('formatPrice in cents (share price)', () => {
+    expect(formatPrice(0.623, 'en', 'cents')).toBe('62¢');
+    expect(formatPrice(0.004, 'en', 'cents')).toBe('0.4¢');
+    expect(formatPrice(0.995, 'tr', 'cents')).toBe('99,5¢');
+    expect(formatPrice(1, 'en', 'cents')).toBe('100¢');
+    expect(formatPrice(null, 'en', 'cents')).toBe('—');
+    expect(formatPrice(0.623, 'en', 'percent')).toBe('62%');
+  });
   it('formatShares', () => {
     expect(formatShares(1234.567, 'en')).toBe('1,234.57');
     expect(formatShares(undefined, 'en')).toBe('—');
