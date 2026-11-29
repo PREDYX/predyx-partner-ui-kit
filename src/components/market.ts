@@ -502,10 +502,15 @@ export class PredyxMarket extends KitElement {
     }, 500);
   }
 
+  /** Order book only where there is one: clob and hybrid markets. */
+  private get hasBook(): boolean {
+    return this.market.state !== 'ready' || this.market.data.pricing !== 'lmsr';
+  }
+
   private async loadBook(quiet = false): Promise<void> {
     const id = this.marketId;
     const oc = this.outcomeId;
-    if (!id || !oc || this.noBook) return;
+    if (!id || !oc || this.noBook || !this.hasBook) return;
     const seq = this.seq;
     if (!quiet) this.book = { state: 'loading' };
     try {
@@ -728,7 +733,8 @@ export class PredyxMarket extends KitElement {
   }
 
   private renderBook(m: Market) {
-    if (this.noBook || m.status === 'resolved') return nothing;
+    // A pure LMSR market has no order book (Predyx shows only its trade history there).
+    if (this.noBook || !this.hasBook || m.status === 'resolved') return nothing;
     if (this.book.state === 'ready' && this.book.data === null) return nothing;
     const title = m.outcomes.find((o) => o.outcomeId === this.outcomeId)?.title ?? m.outcomes.find((o) => o.noOutcomeId === this.outcomeId)?.title ?? '';
     return html`<section class="card" aria-labelledby="ob" part="orderbook">
