@@ -174,7 +174,7 @@ export class PredyxPortfolioSummary extends KitElement {
       const markets = new Map<string, Market>();
       const prices = new Map<string, Prices>();
       await pool(ids, 4, async (id) => {
-        const [m, p] = await Promise.all([api.market(id), api.prices(id).catch(() => null)]);
+        const [m, p] = await Promise.all([api.market(id), this.kit.feed.get(id).catch(() => null)]);
         markets.set(id, m);
         if (p) prices.set(id, p);
       });

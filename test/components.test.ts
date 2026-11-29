@@ -64,12 +64,43 @@ function backend(routes: Record<string, unknown>, base = '/predyx') {
     urls.push(url);
     const path = url.slice(base.length).split('?')[0]!;
     const key = Object.keys(routes).find((k) => k === path || (k.endsWith('*') && path.startsWith(k.slice(0, -1))));
-    const r = key === undefined ? 404 : routes[key];
+    const r = key === undefined ? derived(routes, path, url) ?? 404 : routes[key];
     if (typeof r === 'number') return Response.json({ error: r === 401 ? 'not_signed_in' : 'x' }, { status: r });
     return Response.json(r);
   });
   return { fn: fn as unknown as typeof fetch, urls };
 }
+
+/** Answers GET /prices?marketIds= and /categories from the per-market routes a test gives. */
+function derived(routes: Record<string, unknown>, path: string, url: string): unknown {
+  const lookup = (p: string) => {
+    const k = Object.keys(routes).find((x) => x === p || (x.endsWith('*') && p.startsWith(x.slice(0, -1))));
+    return k === undefined ? undefined : routes[k];
+  };
+  if (path === '/prices') {
+    const ids = (new URL(url, 'http://x').searchParams.get('marketIds') ?? '').split(',').filter(Boolean);
+    const prices = ids
+      .map((id) => {
+        const r = lookup(`/markets/${id}/prices`) as { marketId?: string } | number | undefined;
+        return r && typeof r === 'object' ? { ...r, marketId: id } : null;
+      })
+      .filter(Boolean);
+    return { prices };
+  }
+  if (path === '/categories') {
+    const list = (lookup('/markets') as { markets?: Array<{ categories: string[]; status: string }> } | undefined)?.markets ?? [];
+    const counts = new Map<string, { marketCount: number; openMarketCount: number }>();
+    for (const m of list) for (const c of m.categories) {
+      const x = counts.get(c) ?? { marketCount: 0, openMarketCount: 0 };
+      x.marketCount++;
+      if (m.status === 'open') x.openMarketCount++;
+      counts.set(c, x);
+    }
+    return { categories: [...counts].map(([slug, x]) => ({ slug, ...x })) };
+  }
+  return undefined;
+}
+
 
 async function mount<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Record<string, string> = {}): Promise<HTMLElementTagNameMap[K]> {
   const el = document.createElement(tag);

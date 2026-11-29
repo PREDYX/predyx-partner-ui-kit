@@ -470,15 +470,17 @@ export class PredyxMarketCard extends KitElement {
     if (this.prices) this.livePrices = this.prices;
     else if (m.status !== 'resolved') {
       try {
-        const p = await this.api.prices(m.marketId);
+        // shared feed: every card on the page that needs a price gets it in one bulk request
+        const p = await this.kit.feed.get(m.marketId);
         if (seq === this.seq) this.livePrices = p;
       } catch {
         // prices show as "—" until the feed brings them
       }
     }
     this.goLive(m);
-    const wantsDay = m.type === 'binary' && m.status !== 'resolved' && (this.variant === 'spark' || (!this.noChange && this.variant !== 'quick'));
-    if (wantsDay && this.sparkFor !== m.marketId) void this.loadSpark(m, seq);
+    // The 1-day change comes with the prices; the day's chart only for the spark line.
+    const wantsSpark = m.type === 'binary' && m.status !== 'resolved' && this.variant === 'spark';
+    if (wantsSpark && this.sparkFor !== m.marketId) void this.loadSpark(m, seq);
   }
 
   private goLive(m: Market): void {
@@ -598,6 +600,9 @@ export class PredyxMarketCard extends KitElement {
 
   /** Change of the first outcome over the last day, from the chart and the live price. */
   private dayChange(m: Market): number | null {
+    const first = m.outcomes[0]?.outcomeId ?? '';
+    const given = this.livePrices?.outcomes?.find((o) => o.outcomeId === first)?.change1d;
+    if (typeof given === 'number' && Number.isFinite(given)) return given;
     if (!this.spark || this.spark.length < 1) return null;
     const now = this.priceOf(m.outcomes[0]?.outcomeId ?? '') ?? this.spark.at(-1)!;
     return now - this.spark[0]!;

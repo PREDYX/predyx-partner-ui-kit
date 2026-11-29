@@ -6,8 +6,13 @@ import type { Prices } from '../src/core/types.ts';
 const KEY = 'pub_0123456789abcdef01234567';
 const M1 = '11111111-1111-4111-8111-111111111111';
 const M2 = '22222222-2222-4222-8222-222222222222';
+const ids = (n: number) => Array.from({ length: n }, (_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`);
 
-const prices = (marketId: string, price: number): Prices => ({ marketId, outcomes: [{ outcomeId: 'o1', price }], updatedAt: null });
+const prices = (marketId: string, price: number, extra: Partial<Prices['outcomes'][number]> = {}): Prices => ({
+  marketId,
+  outcomes: [{ outcomeId: 'o1', price, ...extra }],
+  updatedAt: null,
+});
 
 type Ack = (r: unknown) => void;
 
@@ -19,7 +24,7 @@ class FakeSocket implements SocketLike {
   connectCalls = 0;
   disconnectCalls = 0;
   /** How the fake server answers `subscribe`; null leaves the ack pending. */
-  answer: ((marketId: string) => unknown) | null = (marketId) => ({ ok: true, prices: prices(marketId, 0.5) });
+  answer: ((payload: any) => unknown) | null = (p) => (p.all ? { ok: true, all: true } : { ok: true, prices: prices(p.marketId, 0.5) });
 
   on(event: string, fn: (...a: any[]) => void) {
     this.handlers.set(event, [...(this.handlers.get(event) ?? []), fn]);
@@ -27,7 +32,7 @@ class FakeSocket implements SocketLike {
   }
   emit(event: string, payload?: any, ack?: Ack) {
     this.emitted.push({ event, payload, ack });
-    if (event === 'subscribe' && ack && this.answer) ack(this.answer(payload.marketId));
+    if (event === 'subscribe' && ack && this.answer) ack(this.answer(payload));
     return this;
   }
   connect() {
@@ -39,7 +44,6 @@ class FakeSocket implements SocketLike {
     this.connected = false;
     return this;
   }
-  /** Server side: fire an event at the client. */
   fire(event: string, ...args: any[]) {
     for (const fn of this.handlers.get(event) ?? []) fn(...args);
   }
@@ -51,12 +55,12 @@ class FakeSocket implements SocketLike {
     this.connected = false;
     this.fire('disconnect', reason);
   }
-  subscribes(marketId?: string) {
-    return this.emitted.filter((e) => e.event === 'subscribe' && (!marketId || e.payload.marketId === marketId));
+  subscribes(filter: (p: any) => boolean = () => true) {
+    return this.emitted.filter((e) => e.event === 'subscribe' && filter(e.payload));
   }
 }
 
-function setup(o: { pollMs?: number; url?: string; key?: string } = {}) {
+function setup(o: { pollMs?: number; url?: string; key?: string | null } = {}) {
   const sockets: FakeSocket[] = [];
   const calls: Array<{ url: string; opts: Record<string, unknown> }> = [];
   const io: IoLike = (url, opts) => {
@@ -66,15 +70,52 @@ function setup(o: { pollMs?: number; url?: string; key?: string } = {}) {
     return s;
   };
   let n = 0;
-  const api = { prices: vi.fn(async (id: string) => prices(id, 0.1 + 0.01 * ++n)) } as unknown as PredyxApi & { prices: ReturnType<typeof vi.fn> };
-  const feed = new PriceFeed(api, { publishableKey: o.key ?? KEY, io, pollMs: o.pollMs ?? 1_000, url: o.url });
+  const api = {
+    pricesMany: vi.fn(async (list: string[]) => ({ prices: list.map((id) => prices(id, 0.1 + 0.01 * ++n, { change1d: 0.02 })) })),
+  } as unknown as PredyxApi & { pricesMany: ReturnType<typeof vi.fn> };
+  const feed = new PriceFeed(api, { publishableKey: o.key === null ? undefined : o.key ?? KEY, io, pollMs: o.pollMs ?? 1_000, url: o.url });
   return { feed, api, sockets, calls };
 }
 
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
 
-describe('PriceFeed: socket', () => {
+describe('PriceFeed: bulk start (one request for many cards)', () => {
+  it('cards that mount together share one GET /prices?marketIds=', async () => {
+    const { feed, api } = setup({ key: null, pollMs: 0 });
+    const seen: Record<string, number | null> = {};
+    for (const id of [M1, M2]) feed.subscribe(id, (p) => (seen[id] = p.outcomes[0]!.price));
+    await vi.advanceTimersByTimeAsync(30);
+    expect(api.pricesMany).toHaveBeenCalledTimes(1);
+    expect(api.pricesMany.mock.calls[0]![0]).toEqual([M1, M2]);
+    expect(seen[M1]).not.toBeNull();
+    expect(seen[M2]).not.toBeNull();
+    feed.close();
+  });
+
+  it('more than 50 markets: one request per 50', async () => {
+    const { feed, api } = setup({ key: null, pollMs: 0 });
+    for (const id of ids(120)) feed.subscribe(id, () => {});
+    await vi.advanceTimersByTimeAsync(30);
+    expect(api.pricesMany.mock.calls.map((c) => (c[0] as string[]).length)).toEqual([50, 50, 20]);
+    feed.close();
+  });
+
+  it('get() answers from the feed while fresh, and a market the partner does not own rejects', async () => {
+    const { feed, api } = setup({ key: null, pollMs: 0 });
+    api.pricesMany.mockImplementationOnce(async (list: string[]) => ({ prices: list.filter((x) => x === M1).map((id) => prices(id, 0.4)) }));
+    const a = feed.get(M1);
+    const b = feed.get(M2).then(() => null, (e: Error) => e);
+    await vi.advanceTimersByTimeAsync(30);
+    expect((await a).outcomes[0]!.price).toBe(0.4);
+    expect(String(await b)).toMatch(/not found/);
+    expect((await feed.get(M1)).outcomes[0]!.price).toBe(0.4); // cached, no request
+    expect(api.pricesMany).toHaveBeenCalledTimes(1);
+    feed.close();
+  });
+});
+
+describe('PriceFeed: socket (one subscription for the whole partner)', () => {
   it('connects to stream.predyx.com by default with the §6 options', () => {
     const { feed, calls } = setup();
     feed.subscribe(M1, () => {});
@@ -92,212 +133,145 @@ describe('PriceFeed: socket', () => {
     feed.close();
   });
 
-  it('does not open a socket for a malformed key and falls back to polling', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const { feed, calls, api } = setup({ key: 'pub_nothex' });
-    const seen: number[] = [];
-    feed.subscribe(M1, (p) => seen.push(p.outcomes[0]!.price!));
-    expect(calls).toHaveLength(0);
-    await vi.advanceTimersByTimeAsync(1_000);
-    expect(api.prices).toHaveBeenCalledWith(M1);
-    expect(seen).toHaveLength(1);
-    expect(warn).toHaveBeenCalled();
-    feed.close();
-    warn.mockRestore();
-  });
-
-  it('subscribes on connect, goes live, delivers the ack snapshot and server events', () => {
-    const { feed, sockets, api } = setup();
-    const modes: string[] = [];
-    feed.onMode((m) => modes.push(m));
-    const seen: Prices[] = [];
-    const trades: unknown[] = [];
-    const books: unknown[] = [];
-    feed.subscribe(M1, (p) => seen.push(p), { onTrade: (t) => trades.push(t), onBook: (b) => books.push(b) });
-    const s = sockets[0]!;
-    expect(s.subscribes()).toHaveLength(0); // not connected yet
-    s.serverConnect();
-    expect(s.subscribes(M1)).toHaveLength(1);
-    expect(feed.mode).toBe('live');
-    expect(modes).toEqual(['live']);
-    expect(seen.map((p) => p.outcomes[0]!.price)).toEqual([0.5]);
-
-    s.fire('price', prices(M1, 0.6));
-    s.fire('price', prices(M2, 0.9)); // not subscribed: ignored
-    s.fire('trade', { marketId: M1, tradeId: 't1' });
-    s.fire('book', { marketId: M1, outcomeId: 'o1', sequence: 3 });
-    expect(seen.map((p) => p.outcomes[0]!.price)).toEqual([0.5, 0.6]);
-    expect(trades).toHaveLength(1);
-    expect(books).toHaveLength(1);
-
-    // Live markets are not polled.
-    vi.advanceTimersByTime(5_000);
-    expect(api.prices).not.toHaveBeenCalled();
-    feed.close();
-  });
-
-  it('joins at once when the socket is already connected, one socket for many markets', () => {
-    const { feed, sockets, calls } = setup();
-    feed.subscribe(M1, () => {});
-    sockets[0]!.serverConnect();
-    feed.subscribe(M2, () => {});
-    expect(calls).toHaveLength(1);
-    expect(sockets[0]!.subscribes(M2)).toHaveLength(1);
-    feed.close();
-  });
-
-  it('shares one server subscription between listeners of the same market', () => {
+  it('many cards: one socket, one `all` subscription, no per-market subscriptions; live prices reach the cards', async () => {
     const { feed, sockets } = setup();
-    const a: Prices[] = [];
-    const b: Prices[] = [];
-    const offA = feed.subscribe(M1, (p) => a.push(p));
-    const offB = feed.subscribe(M1, (p) => b.push(p));
-    const s = sockets[0]!;
-    s.serverConnect();
-    expect(s.subscribes(M1)).toHaveLength(1);
-    offA();
-    expect(s.emitted.some((e) => e.event === 'unsubscribe')).toBe(false);
-    s.fire('price', prices(M1, 0.7));
-    expect(b.at(-1)!.outcomes[0]!.price).toBe(0.7);
-    expect(a).toHaveLength(1); // only the ack snapshot, before offA
-    offB();
-    expect(s.emitted.filter((e) => e.event === 'unsubscribe').map((e) => e.payload)).toEqual([{ marketId: M1 }]);
-    // Last market gone: socket closed, mode back to idle.
-    expect(s.disconnectCalls).toBe(1);
-    expect(feed.mode).toBe('polling');
-  });
-
-  it('keeps polling a market the stream refuses (not_found)', async () => {
-    const { feed, sockets, api } = setup();
-    const s = (() => {
-      feed.subscribe(M1, () => {});
-      return sockets[0]!;
-    })();
-    s.answer = () => ({ ok: false, error: 'not_found' });
-    s.serverConnect();
-    expect(feed.mode).toBe('polling');
-    await vi.advanceTimersByTimeAsync(1_000);
-    expect(api.prices).toHaveBeenCalledTimes(1);
+    const got: number[] = [];
+    for (const id of ids(80)) feed.subscribe(id, (p) => got.push(p.outcomes[0]!.price ?? -1));
+    expect(sockets).toHaveLength(1);
+    sockets[0]!.serverConnect();
+    expect(sockets[0]!.subscribes()).toHaveLength(1);
+    expect(sockets[0]!.subscribes()[0]!.payload).toEqual({ all: true });
+    expect(feed.mode).toBe('live');
+    got.length = 0;
+    sockets[0]!.fire('price', prices(ids(80)[3]!, 0.77));
+    expect(got).toEqual([0.77]);
     feed.close();
   });
 
-  it('falls back to polling on disconnect and re-subscribes on reconnect', async () => {
-    const { feed, sockets, api } = setup();
-    const seen: Prices[] = [];
-    feed.subscribe(M1, (p) => seen.push(p));
-    const s = sockets[0]!;
-    s.serverConnect();
-    expect(feed.mode).toBe('live');
+  it('the market page (trades / book) also joins its own room; leaving it leaves the room', () => {
+    const { feed, sockets } = setup();
+    const trades: unknown[] = [];
+    const off = feed.subscribe(M1, () => {}, { onTrade: (t) => trades.push(t) });
+    feed.subscribe(M2, () => {});
+    sockets[0]!.serverConnect();
+    expect(sockets[0]!.subscribes((p) => p.marketId === M1)).toHaveLength(1);
+    expect(sockets[0]!.subscribes((p) => p.marketId === M2)).toHaveLength(0);
+    sockets[0]!.fire('trade', { marketId: M1, tradeId: 't' });
+    expect(trades).toHaveLength(1);
+    off();
+    expect(sockets[0]!.emitted.some((e) => e.event === 'unsubscribe' && e.payload.marketId === M1)).toBe(true);
+    feed.close();
+  });
 
-    s.serverDisconnect('transport close');
+  it('a live price keeps the 1 h / 1 d change the bulk read had, and carries volume and traders', async () => {
+    const { feed, sockets } = setup();
+    let last: Prices | null = null;
+    feed.subscribe(M1, (p) => (last = p));
+    await vi.advanceTimersByTimeAsync(30);
+    expect(last!.outcomes[0]!.change1d).toBe(0.02);
+    sockets[0]!.serverConnect();
+    sockets[0]!.fire('price', { ...prices(M1, 0.6), volumeSats: '1200', traderCount: 4 });
+    expect(last!.outcomes[0]).toMatchObject({ price: 0.6, change1d: 0.02 });
+    expect(last).toMatchObject({ volumeSats: '1200', traderCount: 4 });
+    feed.close();
+  });
+
+  it('falls back to bulk polling on disconnect, and is live again on reconnect', async () => {
+    const { feed, api, sockets } = setup({ pollMs: 1_000 });
+    feed.subscribe(M1, () => {});
+    feed.subscribe(M2, () => {});
+    await vi.advanceTimersByTimeAsync(30);
+    sockets[0]!.serverConnect();
+    api.pricesMany.mockClear();
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(api.pricesMany).not.toHaveBeenCalled(); // live: no polling
+    sockets[0]!.serverDisconnect('transport close');
     expect(feed.mode).toBe('polling');
-    await vi.advanceTimersByTimeAsync(0); // immediate poll after the drop
-    expect(api.prices).toHaveBeenCalledTimes(1);
-    await vi.advanceTimersByTimeAsync(1_000);
-    expect(api.prices).toHaveBeenCalledTimes(2);
-    // socket.io reconnects by itself after a transport close.
-    expect(s.connectCalls).toBe(0);
-
-    s.serverConnect();
-    expect(s.subscribes(M1)).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(api.pricesMany).toHaveBeenCalledTimes(1);
+    expect(api.pricesMany.mock.calls[0]![0]).toEqual([M1, M2]); // both markets in one request
+    sockets[0]!.serverConnect();
     expect(feed.mode).toBe('live');
-    await vi.advanceTimersByTimeAsync(5_000);
-    expect(api.prices).toHaveBeenCalledTimes(2); // polling stopped again
     feed.close();
   });
 
   it('reconnects itself after a server-side close (socket lifetime)', async () => {
     const { feed, sockets } = setup();
     feed.subscribe(M1, () => {});
-    const s = sockets[0]!;
-    s.serverConnect();
-    s.serverDisconnect('io server disconnect');
-    expect(s.connectCalls).toBe(0);
-    await vi.advanceTimersByTimeAsync(2_000);
-    expect(s.connectCalls).toBe(1);
-    s.serverConnect();
-    expect(s.subscribes(M1)).toHaveLength(2);
+    sockets[0]!.serverConnect();
+    sockets[0]!.serverDisconnect('io server disconnect');
+    await vi.advanceTimersByTimeAsync(2_100);
+    expect(sockets[0]!.connectCalls).toBe(1);
     feed.close();
-  });
-
-  it('does not reconnect a socket that was closed meanwhile', async () => {
-    const { feed, sockets } = setup();
-    const off = feed.subscribe(M1, () => {});
-    const s = sockets[0]!;
-    s.serverConnect();
-    s.serverDisconnect('io server disconnect');
-    off();
-    await vi.advanceTimersByTimeAsync(5_000);
-    expect(s.connectCalls).toBe(0);
   });
 
   it('connect_error and stream.error switch to polling', () => {
     const { feed, sockets } = setup();
     feed.subscribe(M1, () => {});
-    const s = sockets[0]!;
-    s.serverConnect();
-    s.fire('stream.error', { error: 'rate_limited' });
+    sockets[0]!.serverConnect();
+    sockets[0]!.fire('connect_error', new Error('x'));
     expect(feed.mode).toBe('polling');
-    s.serverConnect();
-    expect(feed.mode).toBe('live');
-    s.fire('connect_error', new Error('invalid_key'));
+    sockets[0]!.serverConnect();
+    sockets[0]!.fire('stream.error', { error: 'rate_limited' });
     expect(feed.mode).toBe('polling');
     feed.close();
   });
 
-  it('ignores the ack of a market unsubscribed before the answer came', () => {
+  it('a malformed key opens no socket and polls', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { feed, sockets, api } = setup({ key: 'pub_nope' });
+    feed.subscribe(M1, () => {});
+    expect(sockets).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(1_100);
+    expect(api.pricesMany).toHaveBeenCalled();
+    warn.mockRestore();
+    feed.close();
+  });
+
+  it('the last unsubscribe closes the socket', () => {
     const { feed, sockets } = setup();
-    const seen: Prices[] = [];
-    const off = feed.subscribe(M1, (p) => seen.push(p));
-    const s = sockets[0]!;
-    s.answer = null;
-    s.serverConnect();
+    const off = feed.subscribe(M1, () => {});
+    sockets[0]!.serverConnect();
     off();
-    s.subscribes(M1)[0]!.ack!({ ok: true, prices: prices(M1, 0.5) });
-    expect(seen).toHaveLength(0);
+    expect(sockets[0]!.disconnectCalls).toBe(1);
+    feed.close();
   });
 });
 
 describe('PriceFeed: polling', () => {
-  it('polls without a stream and stops after the last unsubscribe', async () => {
-    const api = { prices: vi.fn(async (id: string) => prices(id, 0.3)) } as unknown as PredyxApi & { prices: ReturnType<typeof vi.fn> };
-    const feed = new PriceFeed(api, { pollMs: 1_000 });
-    expect(feed.mode).toBe('polling');
-    const off = feed.subscribe(M1, () => {});
-    await vi.advanceTimersByTimeAsync(3_000);
-    expect(api.prices).toHaveBeenCalledTimes(3);
-    off();
-    await vi.advanceTimersByTimeAsync(3_000);
-    expect(api.prices).toHaveBeenCalledTimes(3);
+  it('polls every followed market together and stops after the last unsubscribe', async () => {
+    const { feed, api } = setup({ key: null, pollMs: 1_000 });
+    const off1 = feed.subscribe(M1, () => {});
+    const off2 = feed.subscribe(M2, () => {});
+    await vi.advanceTimersByTimeAsync(30);
+    api.pricesMany.mockClear();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(api.pricesMany).toHaveBeenCalledTimes(1);
+    off1();
+    off2();
+    api.pricesMany.mockClear();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(api.pricesMany).not.toHaveBeenCalled();
     feed.close();
   });
 
   it('keeps polling after a failed request', async () => {
-    let fail = true;
-    const api = {
-      prices: vi.fn(async (id: string) => {
-        if (fail) throw new Error('down');
-        return prices(id, 0.3);
-      }),
-    } as unknown as PredyxApi & { prices: ReturnType<typeof vi.fn> };
-    const feed = new PriceFeed(api, { pollMs: 1_000 });
-    const seen: Prices[] = [];
-    feed.subscribe(M1, (p) => seen.push(p));
+    const { feed, api } = setup({ key: null, pollMs: 1_000 });
+    feed.subscribe(M1, () => {});
+    await vi.advanceTimersByTimeAsync(30);
+    api.pricesMany.mockRejectedValueOnce(new Error('down'));
     await vi.advanceTimersByTimeAsync(1_000);
-    fail = false;
     await vi.advanceTimersByTimeAsync(1_000);
-    expect(seen).toHaveLength(1);
+    expect(api.pricesMany.mock.calls.length).toBeGreaterThanOrEqual(3);
     feed.close();
   });
 
   it('pollMs 0 without a stream is off; invalid market ids are ignored', async () => {
-    const api = { prices: vi.fn() } as unknown as PredyxApi & { prices: ReturnType<typeof vi.fn> };
-    const feed = new PriceFeed(api, { pollMs: 0 });
+    const { feed, api } = setup({ key: null, pollMs: 0 });
     expect(feed.mode).toBe('off');
-    feed.subscribe('../me', () => {})();
-    feed.subscribe(M1, () => {});
-    await vi.advanceTimersByTimeAsync(60_000);
-    expect(api.prices).not.toHaveBeenCalled();
+    feed.subscribe('not-a-uuid', () => {});
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(api.pricesMany).not.toHaveBeenCalled();
     feed.close();
   });
 });

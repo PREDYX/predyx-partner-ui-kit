@@ -67,11 +67,42 @@ function backend(routes: Record<string, unknown>, writes: Array<{ method: string
     }
     const path = url.slice('/predyx'.length).split('?')[0]!;
     const key = Object.keys(routes).find((k) => k === path || (k.endsWith('*') && path.startsWith(k.slice(0, -1))));
-    const r = key === undefined ? 404 : routes[key];
+    const r = key === undefined ? derived(routes, path, url) ?? 404 : routes[key];
     if (typeof r === 'number') return Response.json({ error: 'x' }, { status: r });
     return Response.json(r);
   }) as typeof fetch;
 }
+
+/** Answers GET /prices?marketIds= and /categories from the per-market routes a test gives. */
+function derived(routes: Record<string, unknown>, path: string, url: string): unknown {
+  const lookup = (p: string) => {
+    const k = Object.keys(routes).find((x) => x === p || (x.endsWith('*') && p.startsWith(x.slice(0, -1))));
+    return k === undefined ? undefined : routes[k];
+  };
+  if (path === '/prices') {
+    const ids = (new URL(url, 'http://x').searchParams.get('marketIds') ?? '').split(',').filter(Boolean);
+    const prices = ids
+      .map((id) => {
+        const r = lookup(`/markets/${id}/prices`) as { marketId?: string } | number | undefined;
+        return r && typeof r === 'object' ? { ...r, marketId: id } : null;
+      })
+      .filter(Boolean);
+    return { prices };
+  }
+  if (path === '/categories') {
+    const list = (lookup('/markets') as { markets?: Array<{ categories: string[]; status: string }> } | undefined)?.markets ?? [];
+    const counts = new Map<string, { marketCount: number; openMarketCount: number }>();
+    for (const m of list) for (const c of m.categories) {
+      const x = counts.get(c) ?? { marketCount: 0, openMarketCount: 0 };
+      x.marketCount++;
+      if (m.status === 'open') x.openMarketCount++;
+      counts.set(c, x);
+    }
+    return { categories: [...counts].map(([slug, x]) => ({ slug, ...x })) };
+  }
+  return undefined;
+}
+
 
 async function mount<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Record<string, string> = {}): Promise<HTMLElementTagNameMap[K]> {
   const el = document.createElement(tag);
@@ -91,12 +122,20 @@ describe('<predyx-markets>: sorts, filters, layouts', () => {
   ];
   const setup = () => configure({ api: { fetch: backend({ '/markets': { markets: list, nextCursor: null }, '/markets/*': prices(M1) }) }, locale: 'en', stream: { pollMs: 0 } });
 
-  it('sorts: trending = most traders, high stakes = volume, newest, ending soon', async () => {
-    setup();
-    expect(titles(await mount('predyx-markets'))).toEqual(['Busy', 'Rich', 'Fresh']);
-    expect(titles(await mount('predyx-markets', { sort: 'volume' }))).toEqual(['Rich', 'Busy', 'Fresh']);
-    expect(titles(await mount('predyx-markets', { sort: 'newest' }))[0]).toBe('Fresh');
-    expect(titles(await mount('predyx-markets', { sort: 'ending' }))).toEqual(['Rich', 'Busy', 'Fresh']);
+  it('sort, category, type and search go to the server (the whole catalogue), and its order is kept', async () => {
+    const urls: string[] = [];
+    const fetchFn = backend({ '/markets': { markets: list, nextCursor: null }, '/markets/*': prices(M1) });
+    configure({ api: { fetch: (async (u: RequestInfo | URL, i?: RequestInit) => (urls.push(String(u)), fetchFn(u, i))) as typeof fetch }, locale: 'en', stream: { pollMs: 0 } });
+    expect(titles(await mount('predyx-markets', { sort: 'volume', category: 'sports', type: 'binary', q: 'cup' }))).toEqual(list.filter((m) => m.categories.includes('sports') && m.type === 'binary').map((m) => m.title));
+    const q = new URL(urls.find((u) => u.startsWith('/predyx/markets?'))!, 'http://x').searchParams;
+    expect(Object.fromEntries(q)).toMatchObject({ sort: 'volume', category: 'sports', type: 'binary', q: 'cup', status: 'open' });
+    // with max, only that many are asked for
+    urls.length = 0;
+    await mount('predyx-markets', { max: '2' });
+    expect(new URL(urls.find((u) => u.startsWith('/predyx/markets?'))!, 'http://x').searchParams.get('limit')).toBe('2');
+    // prices of every card in one bulk request
+    expect(urls.filter((u) => u.startsWith('/predyx/prices?')).length).toBeLessThanOrEqual(1);
+    expect(urls.some((u) => /\/markets\/[^/?]+\/prices/.test(u))).toBe(false);
   });
 
   it('filters: ends within, min volume, type, exclude; reset brings all back', async () => {

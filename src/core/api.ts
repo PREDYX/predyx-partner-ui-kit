@@ -1,19 +1,4 @@
-import type {
-  CancelResult,
-  TransactionPage,
-  Chart,
-  ChartPeriod,
-  Market,
-  MarketPage,
-  Me,
-  OrderBook,
-  OrderInput,
-  Order,
-  PositionPage,
-  Prices,
-  TradeAccepted,
-  TradeInput,
-} from './types.js';
+import type { CancelResult, TransactionPage, Chart, ChartPeriod, Market, MarketPage, Me, OrderBook, OrderInput, Order, PositionPage, Prices, TradeAccepted, TradeInput, MarketQuery, Category, Quote } from './types.js';
 import type { PublicTrade } from './stream.js';
 
 /**
@@ -101,8 +86,28 @@ export class PredyxApi {
 
   // ------------------------------------------------------------------ typed calls
 
-  markets = (q: { status?: 'all' | 'open' | 'resolved'; limit?: number; cursor?: string | null } = {}) =>
-    this.get<MarketPage>('/markets', { status: q.status, limit: q.limit, cursor: q.cursor ?? undefined });
+  /** Markets, filtered and sorted on the server; page on with nextCursor (also when filtered). */
+  markets = (q: MarketQuery = {}) =>
+    this.get<MarketPage>('/markets', {
+      status: q.status,
+      sort: q.sort,
+      category: q.category,
+      type: q.type,
+      pricing: q.pricing,
+      q: q.q?.trim() || undefined,
+      limit: q.limit,
+      cursor: q.cursor ?? undefined,
+    });
+  /** Prices of up to 50 markets in one call (ids that are not the partner's are left out). */
+  pricesMany = (marketIds: string[]) => this.get<{ prices: Prices[] }>('/prices', { marketIds: marketIds.slice(0, 50).join(',') });
+  categories = () => this.get<{ categories: Category[] }>('/categories');
+  /**
+   * Server quote (Predyx's own preview). Buy: amountSats = the whole stake. Sell: amountSats =
+   * what the user wants to receive after fees (answers the shares it takes), or shares to sell
+   * a whole position.
+   */
+  quote = (marketId: string, q: { outcomeId: string; side: 'buy' | 'sell'; amountSats?: string; shares?: number }) =>
+    this.get<Quote>(`/markets/${enc(marketId)}/quote`, { outcomeId: q.outcomeId, side: q.side, amountSats: q.amountSats, shares: q.shares });
   market = (marketId: string) => this.get<Market>(`/markets/${enc(marketId)}`);
   prices = (marketId: string) => this.get<Prices>(`/markets/${enc(marketId)}/prices`);
   chart = (marketId: string, period: ChartPeriod) => this.get<Chart>(`/markets/${enc(marketId)}/chart`, { period });

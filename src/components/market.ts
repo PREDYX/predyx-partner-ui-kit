@@ -364,7 +364,7 @@ export class PredyxMarket extends KitElement {
     this.market = { state: 'loading' };
     this.chart = { state: 'loading' };
     try {
-      const [market, prices] = await Promise.all([this.api.market(id), this.api.prices(id).catch(() => null)]);
+      const [market, prices] = await Promise.all([this.api.market(id), this.kit.feed.get(id).catch(() => null)]);
       if (seq !== this.seq) return;
       this.market = { state: 'ready', data: market };
       this.prices = prices;

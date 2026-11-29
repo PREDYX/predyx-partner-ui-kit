@@ -269,7 +269,7 @@ export class PredyxTrade extends KitElement {
       if (id !== this.marketId) return;
       this.loaded = { state: 'ready', data: m };
       this.ensureOutcome();
-      this.ownPrices = await this.api.prices(id).catch(() => null);
+      this.ownPrices = await this.kit.feed.get(id).catch(() => null);
       this.unsubscribe?.();
       if (!this.livePrices) this.unsubscribe = this.kit.feed.subscribe(id, (p) => (this.ownPrices = p));
     } catch (error) {

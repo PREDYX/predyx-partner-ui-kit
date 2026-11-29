@@ -250,7 +250,8 @@ export class PredyxPortfolio extends KitElement {
       for (const r of await pool(missing, 4, (id) => api.market(id))) if (r.status === 'fulfilled') markets.set(r.value.marketId, r.value);
       const priceIds = [...new Set(positions.map((p) => p.marketId))].filter((id) => markets.get(id)?.status !== 'resolved');
       const prices = new Map<string, Prices>();
-      for (const r of await pool(priceIds, 4, (id) => api.prices(id))) if (r.status === 'fulfilled') prices.set(r.value.marketId, r.value);
+      // one bulk request for every position's market (shared feed)
+      for (const r of await Promise.allSettled(priceIds.map((id) => this.kit.feed.get(id)))) if (r.status === 'fulfilled') prices.set(r.value.marketId, r.value);
       // Orders can only be read per market: positions' markets first, then other open markets.
       const orderIds = [...new Set([...positions.map((p) => p.marketId), ...[...markets.values()].filter((m) => m.status === 'open').map((m) => m.marketId)])];
       const checked = orderIds.slice(0, Math.max(1, this.maxOrderMarkets));

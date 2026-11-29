@@ -43,13 +43,71 @@ export interface OutcomePrice {
   price: number | null;
   noOutcomeId?: string;
   noPrice?: number | null;
+  /** Price change over 1 h / 1 day (probability points, e.g. 0.031), and the day's range (REST only). */
+  change1h?: number | null;
+  change1d?: number | null;
+  high1d?: number | null;
+  low1d?: number | null;
 }
 
 export interface Prices {
   marketId: string;
   outcomes: OutcomePrice[];
   updatedAt: string | null;
+  /** Market volume and traders as of this price (live on the stream). */
+  volumeSats?: Sats;
+  traderCount?: number;
 }
+
+export type MarketSort = 'newest' | 'trending' | 'volume' | 'traders' | 'ending';
+
+export interface MarketQuery {
+  status?: 'all' | 'open' | 'closed' | 'resolved';
+  sort?: MarketSort;
+  category?: string;
+  type?: 'binary' | 'multiple';
+  pricing?: 'lmsr' | 'clob' | 'hybrid';
+  /** Search in titles. */
+  q?: string;
+  limit?: number;
+  cursor?: string | null;
+}
+
+export interface Category {
+  slug: string;
+  marketCount: number;
+  openMarketCount: number;
+}
+
+/** Server quote: buy by amount, sell by amount or by shares (shares only for "sell all"). */
+export interface BuyQuote {
+  side: 'buy';
+  marketId: string;
+  outcomeId: string;
+  amountSats: Sats;
+  shares: number;
+  costSats: Sats;
+  feeSats: Sats;
+  totalSats: Sats;
+  averagePrice: number | null;
+  price: number | null;
+  priceImpact: number | null;
+  maxPayoutSats: Sats;
+}
+export interface SellQuote {
+  side: 'sell';
+  marketId: string;
+  outcomeId: string;
+  /** What the sale pays after fees. */
+  amountSats: Sats;
+  shares: number;
+  grossSats: Sats;
+  feeSats: Sats;
+  averagePrice: number | null;
+  price: number | null;
+  priceImpact: number | null;
+}
+export type Quote = BuyQuote | SellQuote;
 
 export type ChartPeriod = '15m' | '1d' | '1w' | '1m' | '1y' | 'all';
 

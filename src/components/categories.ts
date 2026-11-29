@@ -176,16 +176,21 @@ export class PredyxCategories extends KitElement {
   async load(): Promise<void> {
     this.data = { state: 'loading' };
     try {
-      const page = await this.api.markets({ status: 'open', limit: 100 });
+      // Every category with its open-market count from the server (not only those in one page),
+      // and, from one page of the biggest open markets, a volume figure and two sample questions.
+      const [cats, page] = await Promise.all([
+        this.api.categories(),
+        this.api.markets({ status: 'open', sort: 'volume', limit: 100 }).catch(() => ({ markets: [] as Market[], nextCursor: null })),
+      ]);
       const by = new Map<string, Category>();
+      for (const c of cats.categories ?? []) if (c.openMarketCount > 0) by.set(c.slug, { name: c.slug, open: c.openMarketCount, volume: 0n, titles: [] });
       for (const m of (page.markets ?? []) as Market[]) {
         if (m.status !== 'open') continue;
         for (const c of m.categories) {
-          const x = by.get(c) ?? { name: c, open: 0, volume: 0n, titles: [] };
-          x.open++;
+          const x = by.get(c);
+          if (!x) continue;
           x.volume += BigInt(m.volumeSats || '0');
           if (x.titles.length < 2) x.titles.push(m.title);
-          by.set(c, x);
         }
       }
       this.data = { state: 'ready', data: [...by.values()].sort((a, b) => b.open - a.open || a.name.localeCompare(b.name)) };

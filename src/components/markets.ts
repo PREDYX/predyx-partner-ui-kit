@@ -104,6 +104,7 @@ export class PredyxMarkets extends KitElement {
   declare watchedIds: string[];
   private seq = 0;
   private soon: ReturnType<typeof setTimeout> | null = null;
+  private searchTimer: ReturnType<typeof setTimeout> | null = null;
   private observer: IntersectionObserver | null = null;
   private timer: ReturnType<typeof setInterval> | null = null;
   private paused = false;
@@ -356,6 +357,12 @@ export class PredyxMarkets extends KitElement {
   protected override willUpdate(changed: Map<string, unknown>): void {
     super.willUpdate(changed);
     if (changed.has('status') && changed.get('status') !== undefined) void this.load();
+    // server-side filters: reload (search debounced)
+    for (const k of ['sort', 'category', 'type'] as const) if (changed.has(k) && changed.get(k) !== undefined) void this.load(true);
+    if (changed.has('query') && changed.get('query') !== undefined) {
+      if (this.searchTimer) clearTimeout(this.searchTimer);
+      this.searchTimer = setTimeout(() => void this.load(true), 300);
+    }
   }
 
   protected override updated(changed: Map<string, unknown>): void {
@@ -375,11 +382,25 @@ export class PredyxMarkets extends KitElement {
   }
 
   /** Reloads the list from the first page; `quiet` keeps the current cards meanwhile. */
+  private allCategories: string[] | null = null;
+
+  private async loadCategories(): Promise<void> {
+    if (this.noFilters || this.allCategories) return;
+    try {
+      const { categories } = await this.api.categories();
+      this.allCategories = (categories ?? []).filter((c) => c.openMarketCount > 0 || this.status !== 'open').map((c) => c.slug).sort();
+      this.requestUpdate();
+    } catch {
+      // chips fall back to the categories of the loaded markets
+    }
+  }
+
   async load(quiet = false): Promise<void> {
+    void this.loadCategories();
     const seq = ++this.seq;
     if (!quiet || this.list.state !== 'ready') this.list = { state: 'loading' };
     try {
-      const page = await this.api.markets({ status: this.status, limit: this.limit });
+      const page = await this.api.markets(this.serverQuery());
       if (seq !== this.seq) return;
       this.list = { state: 'ready', data: { markets: page.markets ?? [], nextCursor: page.nextCursor ?? null } };
       void this.loadPrices(page.markets ?? [], seq);
@@ -393,7 +414,7 @@ export class PredyxMarkets extends KitElement {
     const seq = this.seq;
     this.moreLoading = true;
     try {
-      const page = await this.api.markets({ status: this.status, limit: this.limit, cursor: this.list.data.nextCursor });
+      const page = await this.api.markets({ ...this.serverQuery(), cursor: this.list.data.nextCursor });
       if (seq !== this.seq || this.list.state !== 'ready') return;
       this.list = { state: 'ready', data: { markets: [...this.list.data.markets, ...(page.markets ?? [])], nextCursor: page.nextCursor ?? null } };
       void this.loadPrices(page.markets ?? [], seq);
@@ -404,13 +425,34 @@ export class PredyxMarkets extends KitElement {
     }
   }
 
-  /** The list answer has no prices; read them per market, a few at a time. */
+  /**
+   * Filtering, search and sort run on the server, so a filtered or sorted view covers the whole
+   * catalogue and pages on. With `max` only that many (plus the one left out) are asked for.
+   */
+  private serverQuery() {
+    const want = this.max ? Math.min(100, this.max + (this.exclude ? 1 : 0)) : this.limit;
+    return {
+      status: this.status,
+      sort: this.sort,
+      category: this.category ?? undefined,
+      type: this.type,
+      q: this.query.trim() || undefined,
+      limit: want,
+    };
+  }
+
+  /**
+   * Prices of the markets this list shows, from the shared feed: every list and card on the page
+   * that needs prices gets them in one bulk request (50 markets per call), then live.
+   */
   private async loadPrices(markets: Market[], seq: number): Promise<void> {
-    await pool(markets.filter((m) => m.status !== 'resolved'), 4, async (m) => {
-      const p = await this.api.prices(m.marketId);
-      if (seq !== this.seq) return;
-      this.prices = new Map(this.prices).set(m.marketId, p);
-    });
+    const shown = this.max ? markets.slice(0, this.max + 1) : markets;
+    const open = shown.filter((m) => m.status !== 'resolved');
+    const got = await Promise.allSettled(open.map((m) => this.kit.feed.get(m.marketId)));
+    if (seq !== this.seq) return;
+    const next = new Map(this.prices);
+    for (const r of got) if (r.status === 'fulfilled') next.set(r.value.marketId, r.value);
+    this.prices = next;
   }
 
   /** `infinite`: the next page loads when the end of the list scrolls into view. */
@@ -439,7 +481,6 @@ export class PredyxMarkets extends KitElement {
   private shownCount = 0;
 
   private visible(markets: Market[]): Market[] {
-    const q = this.query.trim().toLocaleLowerCase(this.loc);
     const now = Date.now();
     const end = (m: Market) => (m.endTime ? new Date(m.endTime).getTime() : Infinity);
     const vol = (m: Market) => BigInt(m.volumeSats || '0');
@@ -452,19 +493,20 @@ export class PredyxMarkets extends KitElement {
         (!this.exclude || m.marketId !== this.exclude) &&
         (!this.watchlist || this.watchedIds.includes(m.marketId)) &&
         (!this.endsWithin || (end(m) >= now && end(m) <= now + this.endsWithin * DAY)) &&
-        (!this.minVolume || vol(m) >= BigInt(Math.floor(this.minVolume))) &&
-        (!q || m.title.toLocaleLowerCase(this.loc).includes(q) || m.outcomes.some((o) => o.title.toLocaleLowerCase(this.loc).includes(q)) || m.categories.some((c) => c.toLocaleLowerCase(this.loc).includes(q))),
+        // search runs on the server (q=…)
+        (!this.minVolume || vol(m) >= BigInt(Math.floor(this.minVolume))),
     );
-    const byVolume = (a: Market, b: Market) => (vol(b) > vol(a) ? 1 : vol(b) < vol(a) ? -1 : 0);
-    if (this.sort === 'volume') out.sort(byVolume);
-    else if (this.sort === 'trending') out.sort((a, b) => b.traderCount - a.traderCount || byVolume(a, b));
-    else if (this.sort === 'ending') out.sort((a, b) => (end(a) < now ? Infinity : end(a)) - (end(b) < now ? Infinity : end(b)));
-    else out.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+    // the server already sorted (sort=…); keep its order
     return this.max ? out.slice(0, this.max) : out;
   }
 
   private get filtered(): boolean {
     return !!(this.query || this.category || this.type || this.endsWithin || this.minVolume || this.watchlist);
+  }
+
+  /** Filters only the browser applies (the API has no such parameter): paging stops under them. */
+  private get filteredHere(): boolean {
+    return !!(this.endsWithin || this.minVolume || this.watchlist);
   }
 
   private resetFilters(): void {
@@ -478,7 +520,8 @@ export class PredyxMarkets extends KitElement {
 
   override render() {
     const data = this.list.state === 'ready' ? this.list.data : null;
-    const categories = data ? [...new Set(data.markets.flatMap((m) => m.categories))].sort() : [];
+    // every category of the catalogue (server), not only those of the loaded page
+    const categories = this.allCategories ?? (data ? [...new Set(data.markets.flatMap((m) => m.categories))].sort() : []);
     const shown = data ? this.visible(data.markets) : [];
     this.shownCount = shown.length;
     if (this.slide >= shown.length) this.slide = 0;
@@ -556,7 +599,7 @@ export class PredyxMarkets extends KitElement {
     if (shown.length === 0) {
       return html`<div class="state" part="empty"><p>${this.t('markets.noMatch')}</p>${this.filtered && !this.noFilters ? html`<button type="button" class="btn sm" @click=${() => this.resetFilters()}>${this.t('markets.filter.reset')}</button>` : nothing}</div>`;
     }
-    const more = data.nextCursor && !this.max && !this.filtered;
+    const more = data.nextCursor && !this.max && !this.filteredHere;
     return html`
       ${this.layout === 'table' ? this.renderTable(shown) : this.layout === 'carousel' ? this.renderCarousel(shown) : html`<ul part="list" class=${single ? 'single' : ''}>${shown.map((m) => html`<li>${this.card_(m)}</li>`)}</ul>`}
       ${more
