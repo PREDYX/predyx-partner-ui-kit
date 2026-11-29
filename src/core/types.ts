@@ -160,6 +160,12 @@ export interface Position {
   soldSats?: Sats | null;
   marketResolved?: boolean;
   lastTradeAt?: string | null;
+  /** Predyx's own valuation: the price now, what the shares are worth (LMSR: what selling them pays), P&L. */
+  currentPrice?: number | null;
+  valueSats?: Sats | null;
+  pnlSats?: Sats | null;
+  pnlPercent?: number | null;
+  winner?: boolean | null;
 }
 
 export interface PositionPage {

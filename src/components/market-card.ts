@@ -1,4 +1,5 @@
 import { css, html, nothing, svg } from 'lit';
+import { liveStats, liveStatus } from '../core/market-state.js';
 import { marketOf, type SiteEvent } from '../core/site-events.js';
 import type { Market, Prices } from '../core/types.js';
 import { watchlist } from '../core/watchlist.js';
@@ -573,7 +574,7 @@ export class PredyxMarketCard extends KitElement {
 
   /** At most one badge: resolved, closed/paused, last 24 hours, last week, first week. */
   private badge(m: Market) {
-    if (m.status !== 'open') return this.renderStatus(m.status);
+    if (liveStatus(m) !== 'open') return this.renderStatus(liveStatus(m));
     const now = Date.now();
     const end = m.endTime ? new Date(m.endTime).getTime() : null;
     if (end !== null && end > now && end - now <= DAY) {
@@ -597,7 +598,7 @@ export class PredyxMarketCard extends KitElement {
   private renderMeta(m: Market) {
     const badge = this.badge(m);
     // Narrow quick cards: the badge wins over the volume.
-    const volume = this.variant === 'quick' && badge !== nothing ? nothing : html`<span>${this.t('card.volume', { amount: this.money(m.volumeSats, { compact: true }) })}</span>`;
+    const volume = this.variant === 'quick' && badge !== nothing ? nothing : html`<span>${this.t('card.volume', { amount: this.money(liveStats(m, this.livePrices).volumeSats, { compact: true }) })}</span>`;
     return html`<div class="meta">
       <span class="tag">${m.categories[0] ? capitalize(m.categories[0]) : this.t(m.type === 'binary' ? 'markets.filter.binary' : 'markets.filter.multiple')}</span>
       ${badge}
@@ -677,7 +678,7 @@ export class PredyxMarketCard extends KitElement {
       ${this.renderMeta(m)} ${this.renderTitle(m)} ${this.renderChance(m)} ${this.renderBars(m, this.maxOutcomes ?? 3)}
       ${this.renderEnded(m) ?? nothing}
       <div class="foot">
-        <span>${this.t('markets.traders', { n: m.traderCount })}</span>
+        <span>${this.t('markets.traders', { n: liveStats(m, this.livePrices).traderCount })}</span>
         ${m.endTime ? html`<span>${this.t(ended ? 'markets.ended' : 'markets.ends', { when: this.relative(m.endTime) })}</span>` : nothing}
       </div>
     </article>`;

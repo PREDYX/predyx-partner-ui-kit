@@ -1,4 +1,5 @@
 import { css, html, nothing, type PropertyValues } from 'lit';
+import { liveStatus, msUntilEnd } from '../core/market-state.js';
 import { KitError, newIdempotencyKey } from '../core/api.js';
 import { isAccountEvent, marketOf, type SiteEvent } from '../core/site-events.js';
 import type { StringKey } from '../core/i18n.js';
@@ -241,6 +242,8 @@ export class PredyxTrade extends KitElement {
     super.disconnectedCallback();
     document.removeEventListener('predyx-order-cancelled', this.onExternalChange);
     document.removeEventListener('predyx-order-placed', this.onExternalChange);
+    if (this.endTimer) clearTimeout(this.endTimer);
+    if (this.quoteTimer) clearTimeout(this.quoteTimer);
     this.unsubscribe?.();
     this.unsubscribe = null;
     if (this.refreshTimer) clearTimeout(this.refreshTimer);
@@ -266,6 +269,19 @@ export class PredyxTrade extends KitElement {
     }
     if (!this.kinds.includes(this.kind)) this.kind = 'market';
     this.scheduleQuote();
+    if (changed.has('market') || changed.has('loaded')) this.armEndTimer();
+  }
+
+  private endTimer: ReturnType<typeof setTimeout> | null = null;
+
+  /** Re-renders the moment the market reaches its end time, so the panel locks without a reload. */
+  private armEndTimer(): void {
+    if (this.endTimer) clearTimeout(this.endTimer);
+    this.endTimer = null;
+    const m = this.m;
+    const ms = m ? msUntilEnd(m) : null;
+    // setTimeout holds at most ~24.8 days; a later end is armed again on the next update
+    if (ms !== null && ms < 2 ** 31 - 1) this.endTimer = setTimeout(() => this.requestUpdate(), ms + 50);
   }
 
   /** The market in use: given by the parent or loaded here. */
@@ -691,7 +707,8 @@ export class PredyxTrade extends KitElement {
     const sel = this.selection();
     const signedOut = this.me.state === 'ready' && this.me.data === null;
     const frozenUser = this.me.state === 'ready' && this.me.data?.status === 'FROZEN';
-    const closed = m.status !== 'open';
+    // closed also once the end time has passed (no event comes for that)
+    const closed = liveStatus(m) !== 'open';
     const blocked = closed || !!sel?.frozen || signedOut || frozenUser;
     const errs = this.errors();
     const show = (f: Field) => (this.touched.has(f) ? errs[f] : undefined);

@@ -183,7 +183,8 @@ export class PredyxPortfolioSummary extends KitElement {
       const rows = positions.map((p) => {
         const row = prices.get(p.marketId)?.outcomes ?? null;
         const price = row?.find((o) => o.outcomeId === p.outcomeId)?.price ?? row?.find((o) => o.noOutcomeId === p.outcomeId)?.noPrice ?? null;
-        const v = price === null ? 0n : Unit.sharesValueSats(Number(p.shares), price);
+        // Predyx's own valuation when given (LMSR: what selling pays), else shares x price
+        const v = p.valueSats != null ? BigInt(p.valueSats) : price === null ? 0n : Unit.sharesValueSats(Number(p.shares), price);
         const c = p.costBasisSats ? BigInt(p.costBasisSats) : 0n;
         value += v;
         cost += c;

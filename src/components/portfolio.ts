@@ -316,6 +316,21 @@ export class PredyxPortfolio extends KitElement {
     return html`<button type="button" class="link" @click=${select}>${title}</button>`;
   }
 
+  /**
+   * What a position is worth now: Predyx's own figure when the API gives it (on an LMSR market
+   * that is what selling the shares pays, not shares x price), else shares x the current price.
+   */
+  private valueOf(d: Data, p: Position): bigint {
+    if (p.valueSats != null) return BigInt(p.valueSats);
+    return Unit.sharesValueSats(Number(p.shares), this.priceFor(d, p.marketId, p.outcomeId) ?? 0);
+  }
+
+  /** What the shares pay if they win, after the win fee and the 1 sat (Predyx's payout rule). */
+  private winPayout(m: Market | undefined, shares: number): bigint {
+    const win = (m?.fees?.winBps ?? 0) / 10_000;
+    return BigInt(Math.max(0, Math.floor(shares - Math.floor(shares * win) - 1)));
+  }
+
   override render() {
     return html`<section part="root" aria-labelledby="h" aria-busy=${this.data.state === 'loading' ? 'true' : 'false'}>
       <header>
@@ -342,8 +357,7 @@ export class PredyxPortfolio extends KitElement {
     const settled = (p: Position) => !!p.marketResolved || d.markets.get(p.marketId)?.status === 'resolved';
     const open = d.positions.filter((p) => !settled(p));
     for (const p of open) {
-      const v = Unit.sharesValueSats(Number(p.shares), this.priceFor(d, p.marketId, p.outcomeId) ?? 0);
-      value += v;
+      value += this.valueOf(d, p);
       if (p.costBasisSats) cost += BigInt(p.costBasisSats);
     }
     const pnl = value - cost;
@@ -409,11 +423,11 @@ export class PredyxPortfolio extends KitElement {
           const m = d.markets.get(p.marketId);
           const shares = Number(p.shares);
           const price = this.priceFor(d, p.marketId, p.outcomeId);
-          const value = Unit.sharesValueSats(shares, price ?? 0);
+          const value = this.valueOf(d, p);
           const cost = p.costBasisSats ? BigInt(p.costBasisSats) : null;
           // Average price: from the cost basis when given (1 share pays 1 sat), else the field.
           const avg = cost !== null && shares > 0 ? Number(cost) / shares : typeof p.averagePrice === 'number' && p.averagePrice <= 1 ? p.averagePrice : null;
-          const pnl = cost !== null && price !== null ? value - cost : null;
+          const pnl = p.pnlSats != null ? BigInt(p.pnlSats) : cost !== null && price !== null ? value - cost : null;
           return html`<tr>
             <td class="first">${this.marketLink(m, p.marketId)} ${m?.status === 'resolved' ? html`<span class="badge resolved">${this.t('portfolio.resolved')}</span>` : nothing}</td>
             <td data-label=${this.t('portfolio.outcome')}>${this.outcomeTitle(m, p.outcomeId)}</td>
@@ -421,7 +435,7 @@ export class PredyxPortfolio extends KitElement {
             <td class="r num" data-label=${this.t('portfolio.avgPrice')}>${this.price(avg)}</td>
             <td class="r num" data-label=${this.t('portfolio.price')}>${this.price(price)}</td>
             <td class="r num" data-label=${this.t('portfolio.value')}>${price === null ? '—' : this.money(value)}</td>
-            <td class="r num" data-label=${this.t('portfolio.toWin')}>${m?.status === 'resolved' ? html`<span class=${price === 1 ? 'pos' : 'muted'}>${this.t(price === 1 ? 'portfolio.status.won' : 'portfolio.status.lost')}</span>` : this.money(Unit.sharesValueSats(shares, 1))}</td>
+            <td class="r num" data-label=${this.t('portfolio.toWin')}>${m?.status === 'resolved' ? html`<span class=${price === 1 ? 'pos' : 'muted'}>${this.t(price === 1 ? 'portfolio.status.won' : 'portfolio.status.lost')}</span>` : this.money(this.winPayout(m, shares))}</td>
             <td class="r num ${pnl === null ? '' : pnl >= 0n ? 'pos' : 'neg'}" data-label=${this.t('portfolio.pnl')}>${pnl === null ? '—' : html`${this.money(pnl, { signed: true })}${cost && cost > 0n ? html`<span class="small"> (${pnl >= 0n ? '+' : '−'}${Math.abs((Number(pnl) / Number(cost)) * 100).toLocaleString(this.loc, { maximumFractionDigits: 1 })}%)</span>` : nothing}`}</td>
           </tr>`;
         })}

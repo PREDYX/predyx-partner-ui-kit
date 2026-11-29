@@ -1,4 +1,5 @@
 import { css, html, nothing, type PropertyValues } from 'lit';
+import { liveStats, liveStatus } from '../core/market-state.js';
 import { KitError } from '../core/api.js';
 import type { StringKey } from '../core/i18n.js';
 import { marketOf, type SiteEvent } from '../core/site-events.js';
@@ -514,9 +515,9 @@ export class PredyxMarket extends KitElement {
       <div>
         <h2 part="title">${m.title}</h2>
         <div class="facts">
-          ${this.renderStatus(m.status)}
-          <span>${this.t('market.volume')}: <span class="num">${this.money(m.volumeSats)}</span></span>
-          <span>${this.t('market.traders')}: <span class="num">${m.traderCount}</span></span>
+          ${this.renderStatus(liveStatus(m))}
+          <span>${this.t('market.volume')}: <span class="num">${this.money(liveStats(m, this.prices).volumeSats)}</span></span>
+          <span>${this.t('market.traders')}: <span class="num">${liveStats(m, this.prices).traderCount}</span></span>
           ${m.endTime
             ? html`<span title=${this.date(m.endTime, true)}>${new Date(m.endTime).getTime() > Date.now() ? this.t('market.endsIn', { when: this.relative(m.endTime) }) : html`${this.t('market.endTime')}: <time datetime=${m.endTime}>${this.date(m.endTime, true)}</time>`}</span>`
             : nothing}
@@ -623,7 +624,7 @@ export class PredyxMarket extends KitElement {
     const max = Math.max(1, a.at(-1)?.total ?? 0, bb.at(-1)?.total ?? 0);
     const spread = asks[0] && bids[0] ? asks[0].price - bids[0].price : null;
     const last = this.trades.find((t) => t.outcomeId === this.outcomeId)?.price ?? (this.outcomeId ? this.priceOf(this.outcomeId) : null);
-    const open = m.status === 'open' && !this.noTrade;
+    const open = liveStatus(m) === 'open' && !this.noTrade;
     const row = (r: { price: number; shares: number; total: number }, side: 'ask' | 'bid') => html`<tr
       class="lv ${side}"
       style="--w:${Math.round((r.total / max) * 100)}%"
