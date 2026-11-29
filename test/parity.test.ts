@@ -132,7 +132,7 @@ describe('<predyx-markets>: sorts, filters, layouts', () => {
     // with max, only that many are asked for
     urls.length = 0;
     await mount('predyx-markets', { max: '2' });
-    expect(new URL(urls.find((u) => u.startsWith('/predyx/markets?'))!, 'http://x').searchParams.get('limit')).toBe('2');
+    expect(new URL(urls.find((u) => u.startsWith('/predyx/markets?'))!, 'http://x').searchParams.get('limit')).toBe('6');
     // prices of every card in one bulk request
     expect(urls.filter((u) => u.startsWith('/predyx/prices?')).length).toBeLessThanOrEqual(1);
     expect(urls.some((u) => /\/markets\/[^/?]+\/prices/.test(u))).toBe(false);

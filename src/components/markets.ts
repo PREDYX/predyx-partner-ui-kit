@@ -1,4 +1,5 @@
 import { css, html, nothing } from 'lit';
+import { liveStatus } from '../core/market-state.js';
 import type { StringKey } from '../core/i18n.js';
 import { marketOf, type SiteEvent } from '../core/site-events.js';
 import type { Market, Prices } from '../core/types.js';
@@ -430,7 +431,8 @@ export class PredyxMarkets extends KitElement {
    * catalogue and pages on. With `max` only that many (plus the one left out) are asked for.
    */
   private serverQuery() {
-    const want = this.max ? Math.min(100, this.max + (this.exclude ? 1 : 0)) : this.limit;
+    // a few extra: markets past their end time are left out of an open list here
+    const want = this.max ? Math.min(100, this.max + (this.exclude ? 1 : 0) + (this.status === 'open' ? 4 : 0)) : this.limit;
     return {
       status: this.status,
       sort: this.sort,
@@ -488,6 +490,8 @@ export class PredyxMarkets extends KitElement {
       (m) =>
         // The status filter is also applied here, in case a backend ignores it.
         (this.status === 'all' || (this.status === 'resolved') === (m.status === 'resolved')) &&
+        // an 'open' list shows only markets that can be traded now (not past their end time, not paused)
+        (this.status !== 'open' || liveStatus(m) === 'open') &&
         (!this.category || m.categories.includes(this.category)) &&
         (!this.type || m.type === this.type) &&
         (!this.exclude || m.marketId !== this.exclude) &&
