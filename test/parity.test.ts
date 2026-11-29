@@ -197,7 +197,7 @@ describe('<predyx-market>: order book ladder', () => {
 describe('<predyx-market>: pricing-aware sections', () => {
   it('a pure LMSR market has no order book section and never asks for one', async () => {
     const urls: string[] = [];
-    const fetchFn = backend({ []: market(M1, 'Q'), []: prices(M1), []: { marketId: M1, period: '1d', points: [] }, []: { trades: [] }, '/me': 401 });
+    const fetchFn = backend({ [`/markets/${M1}`]: market(M1, 'Q'), [`/markets/${M1}/prices`]: prices(M1), [`/markets/${M1}/chart`]: { marketId: M1, period: '1d', points: [] }, [`/markets/${M1}/trades`]: { trades: [] }, '/me': 401 });
     configure({ api: { fetch: (async (u: RequestInfo | URL, i?: RequestInit) => (urls.push(String(u)), fetchFn(u, i))) as typeof fetch }, locale: 'en', stream: { pollMs: 0 } });
     const el = await mount('predyx-market', { 'market-id': M1 });
     expect(el.shadowRoot!.querySelector('.ladder')).toBeNull();
