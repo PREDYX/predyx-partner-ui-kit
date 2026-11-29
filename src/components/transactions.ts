@@ -9,8 +9,18 @@ import { define, KitElement, pool, type Load } from './base.js';
 type Kind = 'all' | 'trades' | 'orders' | 'payouts' | 'balance';
 const KINDS: Kind[] = ['all', 'trades', 'orders', 'payouts', 'balance'];
 /** Groups transaction types for the filter. */
+const TRADES = new Set(['BUY_SHARE', 'SELL_SHARE', 'PAIR_REDEEM', 'NEGRISK_SPLIT', 'NEGRISK_MERGE', 'LIMIT_FILL_SETTLE', 'LIMIT_FILL_FEE']);
+const ORDERS = new Set(['LIMIT_LOCK', 'LIMIT_UNLOCK', 'STOP_ESCROW_LOCK', 'STOP_ESCROW_UNLOCK']);
+const PAYOUTS = new Set(['RESOLUTION_PAYOUT', 'REFUND', 'REVERSAL', 'REWARD']);
+/** Groups transaction types for the filter: the API's ledger types, and the older lower-case names. */
 const kindOf = (type: string): Kind =>
-  type.startsWith('trade') ? 'trades' : type.startsWith('order') ? 'orders' : /payout|refund|win/.test(type) ? 'payouts' : 'balance';
+  TRADES.has(type) || type.startsWith('trade')
+    ? 'trades'
+    : ORDERS.has(type) || type.startsWith('order')
+      ? 'orders'
+      : PAYOUTS.has(type) || /payout|refund|win/.test(type)
+        ? 'payouts'
+        : 'balance';
 
 /**
  * `<predyx-transactions>`: the signed-in user's money movements (balance from the site, trades,
@@ -134,7 +144,10 @@ export class PredyxTransactions extends KitElement {
   private typeLabel(type: string): string {
     const key = `tx.type.${type}` as StringKey;
     const t = this.t(key);
-    return t === key ? type : t;
+    if (t !== key) return t;
+    // a type without a label: readable rather than a code ("SOME_TYPE" -> "Some type")
+    const words = type.replace(/[._]+/g, ' ').trim().toLowerCase();
+    return words ? words[0]!.toUpperCase() + words.slice(1) : type;
   }
 
   override render() {

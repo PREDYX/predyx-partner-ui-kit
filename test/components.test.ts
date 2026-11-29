@@ -272,6 +272,21 @@ describe('account components', () => {
     expect(deepText(await mount('predyx-transactions'))).toContain('not available');
   });
 
+  it('<predyx-transactions> shows the API ledger types in words, never as codes', async () => {
+    const tx = {
+      transactions: [
+        { type: 'PARTNER_ALLOCATE', amountSats: '20000', marketId: null, createdAt: '2026-01-01T00:00:00Z' },
+        { type: 'BUY_SHARE', amountSats: '-2000', marketId: M1, createdAt: '2026-01-02T00:00:00Z' },
+        { type: 'SELL_SHARE', amountSats: '1000', marketId: M1, createdAt: '2026-01-03T00:00:00Z' },
+        { type: 'SOMETHING_NEW', amountSats: '5', marketId: null, createdAt: '2026-01-04T00:00:00Z' },
+      ],
+    };
+    configure({ api: { fetch: backend({ '/me/transactions': tx, [`/markets/${M1}`]: market(M1, 'Snow?') }).fn }, locale: 'en', stream: { pollMs: 0 } });
+    const text = deepText(await mount('predyx-transactions'));
+    for (const words of ['Received from the site', 'Bought shares', 'Sold shares', 'Something new']) expect(text).toContain(words);
+    expect(text).not.toMatch(/BUY_SHARE|SELL_SHARE|PARTNER_ALLOCATE|SOMETHING_NEW/);
+  });
+
   it('<predyx-categories> groups open markets by category', async () => {
     const list = [market(M1, 'A'), market(M2, 'B', { categories: ['crypto'], volumeSats: '5' })];
     configure({ api: { fetch: backend({ '/markets': { markets: list, nextCursor: null } }).fn }, locale: 'en', stream: { pollMs: 0 } });
