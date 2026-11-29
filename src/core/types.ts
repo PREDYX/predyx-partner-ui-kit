@@ -220,6 +220,9 @@ export interface TransactionPage {
 /** Market order (`POST /trades`). The handler fills in the user. */
 export type TradeInput =
   | { marketId: string; outcomeId: string; side: 'buy'; amountSats: Sats; maxSlippageBps?: number }
+  /** Sell by amount: at least this much after fees (the server sizes it into whole shares). */
+  | { marketId: string; outcomeId: string; side: 'sell'; amountSats: Sats; maxSlippageBps?: number }
+  /** Sell a part or all of a holding (25 % / 50 % / all buttons). */
   | { marketId: string; outcomeId: string; side: 'sell'; shares: number; maxSlippageBps?: number };
 
 export type TimeInForce = 'gtc' | 'ioc' | 'fok' | 'gtd';
@@ -230,7 +233,9 @@ export interface OrderInput {
   outcomeId: string;
   side: 'buy' | 'sell';
   type: 'limit' | 'stop';
-  shares: number;
+  /** The order's size: amountSats (the server makes whole shares at the order's price) or shares. */
+  amountSats?: Sats;
+  shares?: number;
   price?: number;
   stopPrice?: number;
   stopType?: 'limit' | 'market';

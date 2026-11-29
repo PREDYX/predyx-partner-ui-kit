@@ -1,15 +1,16 @@
 import { css, html, nothing, type PropertyValues } from 'lit';
 import { KitError, newIdempotencyKey } from '../core/api.js';
-import { percentToPrice } from '../core/format.js';
 import { isAccountEvent, marketOf, type SiteEvent } from '../core/site-events.js';
 import type { StringKey } from '../core/i18n.js';
-import type { Market, Me, OrderInput, Prices, TimeInForce, TradeAccepted, TradeInput } from '../core/types.js';
-import { SATS_PER_SHARE, Unit } from '../core/units.js';
+import type { Market, Me, OrderInput, Prices, Quote, SellQuote, TimeInForce, TradeAccepted, TradeInput } from '../core/types.js';
 import { primitives, tokens } from '../styles/shared.js';
 import { define, KitElement, type Load } from './base.js';
 
 export type OrderKind = 'market' | 'limit' | 'stopLimit' | 'stopMarket';
 type Field = 'amount' | 'shares' | 'limit' | 'stop' | 'expires';
+
+/** Predyx's fixed fee on every trade (sats), on top of the market's percentage fee. */
+const FIXED_FEE_SATS = 1n;
 
 export interface OrderPlacedDetail {
   marketId: string;
@@ -53,6 +54,9 @@ export class PredyxTrade extends KitElement {
     submitting: { state: true },
     result: { state: true },
     ownPrices: { state: true },
+    quote: { state: true },
+    sellAllQuote: { state: true },
+    sellShares: { state: true },
   };
 
   declare marketId: string | undefined;
@@ -76,6 +80,13 @@ export class PredyxTrade extends KitElement {
   declare submitting: boolean;
   declare result: { ok: boolean; text: string; title?: string; lines?: string[] } | null;
   declare ownPrices: Prices | null;
+  /** Server quote of the market order as entered (null: none needed or not asked yet). */
+  declare quote: { key: string; state: 'loading' | 'ready' | 'error'; data?: Quote } | null;
+  /** What selling the whole holding pays now (the sell limit and the "All" button). */
+  declare sellAllQuote: { key: string; data: SellQuote } | null;
+  /** Set by 25 % / 50 % / All: sell exactly these shares (shown as money); typing clears it. */
+  declare sellShares: number | null;
+  private quoteTimer: ReturnType<typeof setTimeout> | null = null;
   private pending: { key: string; fingerprint: string } | null = null;
   private unsubscribe: (() => void) | null = null;
   private refreshTimer: ReturnType<typeof setTimeout> | null = null;
@@ -95,7 +106,11 @@ export class PredyxTrade extends KitElement {
     this.tif = 'gtc';
     this.expiresIn = '';
     this.postOnly = false;
-    this.slippageIn = '2';
+    // Predyx's own default (100 bps)
+    this.slippageIn = '1';
+    this.quote = null;
+    this.sellAllQuote = null;
+    this.sellShares = null;
     this.touched = new Set();
     this.submitting = false;
     this.result = null;
@@ -249,6 +264,8 @@ export class PredyxTrade extends KitElement {
       this.unsubscribe?.();
       this.unsubscribe = null;
     }
+    if (!this.kinds.includes(this.kind)) this.kind = 'market';
+    this.scheduleQuote();
   }
 
   /** The market in use: given by the parent or loaded here. */
@@ -333,9 +350,113 @@ export class PredyxTrade extends KitElement {
    * visitor enters the shares and submits.
    */
   prefill(o: { side?: 'buy' | 'sell'; price: number; shares?: number }): void {
-    const cents = Math.round(o.price * 10_000) / 100;
-    this.set({ kind: 'limit', side: o.side ?? this.side, limitIn: String(cents), ...(o.shares ? { sharesIn: String(o.shares) } : {}) });
-    void this.updateComplete.then(() => (this.renderRoot as ShadowRoot).querySelector<HTMLInputElement>('#shares')?.focus());
+    const cents = Math.min(99, Math.max(1, Math.round(o.price * 100)));
+    // the book row's size, as money at that price (the panel takes amounts, not shares)
+    const amount = o.shares ? this.kit.unit.fromSats(BigInt(Math.max(1, Math.round(o.shares * (cents / 100))))) : undefined;
+    this.set({ kind: 'limit', side: o.side ?? this.side, limitIn: String(cents), ...(amount ? { amount } : {}) });
+    void this.updateComplete.then(() => (this.renderRoot as ShadowRoot).querySelector<HTMLInputElement>('#amount')?.focus());
+  }
+
+  /** Limit and stop orders need an order book: not offered on a pure LMSR market (as on Predyx). */
+  private get kinds(): OrderKind[] {
+    return this.m?.pricing === 'lmsr' ? ['market'] : ['market', 'limit', 'stopLimit', 'stopMarket'];
+  }
+
+  private amountSats(): bigint | null {
+    const s = this.kit.unit.toSatsSync(this.amount.replace(',', '.'));
+    return s !== null && s > 0n ? s : null;
+  }
+
+  /** A limit or stop price in whole cents (1-99), as a probability; null when not a valid tick. */
+  private tickPrice(raw: string): number | null {
+    const s = raw.trim().replace(',', '.');
+    if (!/^\d{1,2}$/.test(s)) return null;
+    const c = Number(s);
+    return c >= 1 && c <= 99 ? c / 100 : null;
+  }
+
+  /** The price a limit / stop order is sized at: the limit price, or the trigger for stop-market. */
+  private orderPrice(): number | null {
+    return this.kind === 'stopMarket' ? this.tickPrice(this.stopIn) : this.tickPrice(this.limitIn);
+  }
+
+  /** Whole shares of a limit / stop order given as an amount (the server sizes it the same way). */
+  private orderShares(): number | null {
+    const sats = this.amountSats();
+    const p = this.orderPrice();
+    if (sats === null || p === null) return null;
+    const raw = Number(sats) / p;
+    const n = this.side === 'buy' ? Math.floor(raw + 1e-9) : Math.ceil(raw - 1e-9);
+    return n >= 1 ? n : null;
+  }
+
+  /** Predyx's fee rule: ceil(value x rate) plus the fixed 1 sat. */
+  private feeSats(value: bigint, bps: number | undefined): bigint {
+    const rate = BigInt(Math.max(0, Math.floor(bps ?? 0)));
+    return (value * rate + 9_999n) / 10_000n + FIXED_FEE_SATS;
+  }
+
+  /** What winning shares pay after the win fee: floor(shares - floor(shares x win rate) - 1). */
+  private winPayout(shares: number): bigint {
+    const win = (this.m?.fees?.winBps ?? 0) / 10_000;
+    return BigInt(Math.max(0, Math.floor(shares - Math.floor(shares * win) - 1)));
+  }
+
+  // ------------------------------------------------------------------ quotes
+
+  /** Inputs the market-order quote depends on; the quote shown must match them. */
+  private quoteKey(): string | null {
+    const m = this.m;
+    if (!m || !this.outcomeId || this.kind !== 'market' || m.status !== 'open') return null;
+    if (this.side === 'sell' && this.sellShares) return `${m.marketId}|${this.outcomeId}|sell|shares|${this.sellShares}`;
+    const sats = this.amountSats();
+    return sats === null ? null : `${m.marketId}|${this.outcomeId}|${this.side}|amount|${sats}`;
+  }
+
+  private scheduleQuote(): void {
+    const key = this.quoteKey();
+    if (this.quote?.key === key) return;
+    if (this.quoteTimer) clearTimeout(this.quoteTimer);
+    if (!key) {
+      this.quote = null;
+      return;
+    }
+    this.quote = { key, state: 'loading' };
+    this.quoteTimer = setTimeout(() => void this.fetchQuote(key), 250);
+  }
+
+  private async fetchQuote(key: string): Promise<void> {
+    const [marketId, outcomeId, side, by, value] = key.split('|') as [string, string, 'buy' | 'sell', 'amount' | 'shares', string];
+    try {
+      const data = await this.api.quote(marketId, { outcomeId, side, ...(by === 'shares' ? { shares: Number(value) } : { amountSats: value }) });
+      if (this.quote?.key === key) this.quote = { key, state: 'ready', data };
+    } catch {
+      if (this.quote?.key === key) this.quote = { key, state: 'error' };
+    }
+  }
+
+  /** What the whole holding of the selected outcome pays now (sell limit, hint, All). */
+  private async loadSellAll(): Promise<void> {
+    const m = this.m;
+    const held = Math.floor(this.heldShares());
+    if (!m || !this.outcomeId || this.side !== 'sell' || held < 1 || m.status !== 'open') return;
+    const key = `${m.marketId}|${this.outcomeId}|${held}`;
+    if (this.sellAllQuote?.key === key) return;
+    try {
+      const data = (await this.api.quote(m.marketId, { outcomeId: this.outcomeId, side: 'sell', shares: held })) as SellQuote;
+      if (`${this.m?.marketId}|${this.outcomeId}|${Math.floor(this.heldShares())}` === key) this.sellAllQuote = { key, data };
+    } catch {
+      // the sell is still checked by the server
+    }
+  }
+
+  protected override updated(changed: PropertyValues): void {
+    super.updated(changed);
+    if (changed.has('side') || changed.has('outcomeId') || changed.has('held') || changed.has('loaded') || changed.has('market')) void this.loadSellAll();
+  }
+
+  private readyQuote(): Quote | null {
+    return this.quote?.state === 'ready' && this.quote.key === this.quoteKey() ? (this.quote.data ?? null) : null;
   }
 
   /** Adds sats to the amount (quick buttons). */
@@ -363,40 +484,42 @@ export class PredyxTrade extends KitElement {
     return this.me.state === 'ready' && this.me.data ? BigInt(this.me.data.availableSats || '0') : null;
   }
 
-  private parseShares(): number | null {
-    const s = this.sharesIn.trim().replace(',', '.');
-    if (!/^\d+(\.\d{1,4})?$/.test(s)) return null;
-    const n = Number(s);
-    return n > 0 ? n : null;
-  }
-
   /** Field errors, computed from the current input. */
   private errors(): Partial<Record<Field, string>> {
     const e: Partial<Record<Field, string>> = {};
-    const unit = this.kit.unit;
     const avail = this.available();
     const held = this.heldShares();
-    if (this.kind === 'market' && this.side === 'buy') {
-      const sats = unit.toSatsSync(this.amount.replace(',', '.'));
-      if (sats === null || sats <= 0n) e.amount = this.t('trade.v.amount');
-      else if (sats < this.kit.minTradeSats) e.amount = this.t('trade.v.amountMin', { min: this.money(this.kit.minTradeSats) });
-      else if (avail !== null && sats > avail) e.amount = this.t('trade.v.balance');
-    } else {
-      const n = this.parseShares();
-      if (n === null) e.shares = this.t('trade.v.shares');
-      else if (this.side === 'sell' && this.me.state === 'ready' && this.me.data && n > held) e.shares = this.t('trade.v.sharesHeld', { n: this.shares(held) });
+    const signedIn = this.me.state === 'ready' && !!this.me.data;
+    const sats = this.amountSats();
+    const sellingShares = this.kind === 'market' && this.side === 'sell' && !!this.sellShares;
+    if (!sellingShares && sats === null) e.amount = this.t('trade.v.amount');
+    else if (this.kind === 'market' && this.side === 'buy') {
+      if (sats! < this.kit.minTradeSats) e.amount = this.t('trade.v.amountMin', { min: this.money(this.kit.minTradeSats) });
+      else if (avail !== null && sats! > avail) e.amount = this.t('trade.v.balance');
+    } else if (this.kind === 'market' && this.side === 'sell' && signedIn) {
+      if (held <= 0) e.amount = this.t('trade.v.sharesHeld', { n: this.shares(0) });
+      else if (!sellingShares && this.sellAllQuote && sats! > BigInt(this.sellAllQuote.data.amountSats)) {
+        e.amount = this.t('trade.v.sellMax', { amount: this.money(this.sellAllQuote.data.amountSats) });
+      }
     }
-    const limit = percentToPrice(this.limitIn);
-    const stop = percentToPrice(this.stopIn);
-    if ((this.kind === 'limit' || this.kind === 'stopLimit') && limit === null) e.limit = this.t('trade.v.price');
-    if ((this.kind === 'stopLimit' || this.kind === 'stopMarket') && stop === null) e.stop = this.t('trade.v.price');
+    const limit = this.tickPrice(this.limitIn);
+    const stop = this.tickPrice(this.stopIn);
+    if ((this.kind === 'limit' || this.kind === 'stopLimit') && limit === null) e.limit = this.limitIn.trim() ? this.t('trade.v.tick') : this.t('trade.v.price');
+    if ((this.kind === 'stopLimit' || this.kind === 'stopMarket') && stop === null) e.stop = this.stopIn.trim() ? this.t('trade.v.tick') : this.t('trade.v.price');
     if (this.kind === 'stopLimit' && limit !== null && stop !== null) {
       if (this.side === 'buy' && limit < stop) e.limit = this.t('trade.v.stopLimit');
       if (this.side === 'sell' && limit > stop) e.limit = this.t('trade.v.stopLimitSell');
     }
-    if (this.kind !== 'market' && this.kind !== 'stopMarket' && this.side === 'buy' && !e.shares && !e.limit && avail !== null) {
-      const cost = Unit.sharesValueSats(this.parseShares() ?? 0, limit ?? 0);
-      if (cost > avail) e.shares = this.t('trade.v.balance');
+    if (this.kind !== 'market' && !e.amount && this.orderPrice() !== null) {
+      const n = this.orderShares();
+      if (n === null) e.amount = this.t('trade.v.orderMin');
+      else if (this.side === 'sell' && signedIn && n > held) e.amount = this.t('trade.v.sharesHeld', { n: this.shares(held) });
+      else if (this.side === 'buy' && avail !== null) {
+        // what the bridge locks for a limit buy: price x shares + 1 % margin, plus the fee
+        const value = BigInt(Math.ceil(n * this.orderPrice()! * 1.01));
+        const locked = value + this.feeSats(value, this.m?.fees?.limitBuyBps);
+        if (locked > avail) e.amount = this.t('trade.v.locked', { amount: this.money(locked) });
+      }
     }
     if (this.kind !== 'market' && this.tif === 'gtd') {
       const t = new Date(this.expiresIn).getTime();
@@ -405,44 +528,62 @@ export class PredyxTrade extends KitElement {
     return e;
   }
 
+  /**
+   * The order summary. Market orders show the server quote (Predyx's own preview: book first, then
+   * the curve, real fees), "—" until it arrives; limit and stop orders are sized at their price.
+   */
   private estimates(): Array<[string, string]> {
     const p = this.currentPrice();
-    const unit = this.kit.unit;
     const rows: Array<[string, string]> = [[this.t('trade.price'), this.price(p)]];
-    if (this.kind === 'market' && this.side === 'buy') {
-      const sats = unit.toSatsSync(this.amount.replace(',', '.')) ?? 0n;
-      const shares = p && p > 0 ? Number(sats) / (p * Number(SATS_PER_SHARE)) : 0;
-      rows.push([this.t('trade.estShares'), this.shares(shares)]);
-      rows.push(...this.costRows(sats, shares, this.m?.fees?.buyBps));
+    const dash = this.quote?.state === 'error' ? this.t('trade.quoteFailed') : '—';
+    if (this.kind === 'market') {
+      const q = this.readyQuote();
+      if (this.side === 'buy') {
+        const b = q?.side === 'buy' ? q : null;
+        rows.push([this.t('trade.estShares'), b ? this.shares(b.shares) : dash]);
+        rows.push([this.t('trade.avgPrice'), b?.averagePrice != null ? this.price(b.averagePrice) : '—']);
+        if (b?.priceImpact != null && Math.abs(b.priceImpact) >= 0.001) rows.push([this.t('trade.priceImpact'), this.percent(b.priceImpact)]);
+        rows.push([this.t('trade.fee'), b ? this.money(b.feeSats) : '—']);
+        rows.push(...this.winRows(b ? b.shares : 0, b ? BigInt(b.totalSats) : 0n));
+        return rows;
+      }
+      const s = q?.side === 'sell' ? q : null;
+      rows.push([this.t('trade.sharesToSell'), s ? this.shares(s.shares) : dash]);
+      rows.push([this.t('trade.avgPrice'), s?.averagePrice != null ? this.price(s.averagePrice) : '—']);
+      if (s?.priceImpact != null && Math.abs(s.priceImpact) >= 0.001) rows.push([this.t('trade.priceImpact'), this.percent(s.priceImpact)]);
+      rows.push([this.t('trade.fee'), s ? this.money(s.feeSats) : '—']);
+      rows.push([this.t('trade.youReceive'), s ? this.money(s.amountSats) : '—']);
       return rows;
     }
-    const n = this.parseShares() ?? 0;
-    const limit = percentToPrice(this.limitIn);
-    const stop = percentToPrice(this.stopIn);
-    const at = this.kind === 'market' ? p : this.kind === 'stopMarket' ? stop : limit;
-    const value = Unit.sharesValueSats(n, at ?? 0);
-    rows.push([this.side === 'buy' ? this.t('trade.estCost') : this.t('trade.estProceeds'), at ? this.money(value) : '—']);
-    if (this.side === 'buy') rows.push(...this.costRows(value, n, this.kind === 'market' ? this.m?.fees?.buyBps : this.m?.fees?.limitBuyBps));
-    else if (at && n > 0) {
-      const bps = this.kind === 'market' ? this.m?.fees?.sellBps : this.m?.fees?.limitSellBps;
-      if (bps) rows.push([this.t('trade.fee'), this.money((value * BigInt(bps)) / 10_000n)]);
+    const n = this.orderShares();
+    const at = this.orderPrice();
+    if (n === null || at === null) {
+      rows.push([this.t('trade.estShares'), '—']);
+      return rows;
     }
+    const value = BigInt(Math.round(n * at));
+    const fee = this.feeSats(value, this.side === 'buy' ? this.m?.fees?.limitBuyBps : this.m?.fees?.limitSellBps);
+    rows.push([this.t('trade.estShares'), this.shares(n)]);
+    rows.push([this.t('trade.fee'), this.money(fee)]);
+    if (this.side === 'buy') {
+      rows.push([this.t('trade.total'), this.money(value + fee)]);
+      rows.push(...this.winRows(n, value + fee));
+    } else rows.push([this.t('trade.youReceive'), this.money(value > fee ? value - fee : 0n)]);
     return rows;
   }
 
-  /** Fee, payout if it wins and the return on the stake, for a buy of `shares` costing `cost` sats. */
-  private costRows(cost: bigint, shares: number, feeBps: number | undefined): Array<[string, string]> {
-    const rows: Array<[string, string]> = [];
-    if (cost <= 0n || shares <= 0) {
-      rows.push([this.t('trade.toWin'), '—']);
-      return rows;
-    }
-    rows.push([this.t('trade.avgPrice'), this.price(Number(cost) / shares / Number(SATS_PER_SHARE))]);
-    if (feeBps) rows.push([this.t('trade.fee'), this.money((cost * BigInt(feeBps)) / 10_000n)]);
-    const payout = Unit.sharesValueSats(shares, 1);
-    rows.push([this.t('trade.toWin'), this.money(payout)]);
-    rows.push([this.t('trade.roi'), `${payout >= cost ? '+' : '−'}${Math.abs((Number(payout - cost) / Number(cost)) * 100).toLocaleString(this.loc, { maximumFractionDigits: 1 })}%`]);
-    return rows;
+  /** What the shares pay if the outcome wins (after the win fee) and the return on what it cost. */
+  private winRows(shares: number, cost: bigint): Array<[string, string]> {
+    if (cost <= 0n || shares <= 0) return [[this.t('trade.toWin'), '—']];
+    const payout = this.winPayout(shares);
+    return [
+      [this.t('trade.toWin'), this.money(payout)],
+      [this.t('trade.roi'), `${payout >= cost ? '+' : '−'}${Math.abs((Number(payout - cost) / Number(cost)) * 100).toLocaleString(this.loc, { maximumFractionDigits: 1 })}%`],
+    ];
+  }
+
+  private percent(x: number): string {
+    return `${x >= 0 ? '+' : '−'}${Math.abs(x * 100).toLocaleString(this.loc, { maximumFractionDigits: 2 })}%`;
   }
 
   // ------------------------------------------------------------------ submit
@@ -452,7 +593,7 @@ export class PredyxTrade extends KitElement {
     const m = this.m;
     const sel = this.selection();
     if (!m || !sel || !this.outcomeId || this.submitting) return;
-    this.touched = new Set<Field>(['amount', 'shares', 'limit', 'stop', 'expires']);
+    this.touched = new Set<Field>(['amount', 'limit', 'stop', 'expires']);
     const errs = this.errors();
     if (Object.keys(errs).length) {
       this.result = null;
@@ -468,15 +609,18 @@ export class PredyxTrade extends KitElement {
     try {
       if (this.kind === 'market') {
         const slippage = Math.round(Math.min(5, Math.max(0, Number(this.slippageIn.replace(',', '.')) || 0)) * 100);
+        // amounts everywhere; the 25 % / 50 % / all buttons sell exact shares
         request =
           this.side === 'buy'
             ? { ...base, side: 'buy', amountSats: await this.kit.unit.toSats(this.amount.replace(',', '.')), maxSlippageBps: slippage }
-            : { ...base, side: 'sell', shares: this.parseShares()!, maxSlippageBps: slippage };
+            : this.sellShares
+              ? { ...base, side: 'sell', shares: this.sellShares, maxSlippageBps: slippage }
+              : { ...base, side: 'sell', amountSats: await this.kit.unit.toSats(this.amount.replace(',', '.')), maxSlippageBps: slippage };
       } else {
-        const o: OrderInput = { ...base, type: this.kind === 'limit' ? 'limit' : 'stop', shares: this.parseShares()! };
-        if (this.kind === 'limit' || this.kind === 'stopLimit') o.price = percentToPrice(this.limitIn)!;
+        const o: OrderInput = { ...base, type: this.kind === 'limit' ? 'limit' : 'stop', amountSats: await this.kit.unit.toSats(this.amount.replace(',', '.')) };
+        if (this.kind === 'limit' || this.kind === 'stopLimit') o.price = this.tickPrice(this.limitIn)!;
         if (this.kind !== 'limit') {
-          o.stopPrice = percentToPrice(this.stopIn)!;
+          o.stopPrice = this.tickPrice(this.stopIn)!;
           o.stopType = this.kind === 'stopMarket' ? 'market' : 'limit';
         }
         o.timeInForce = this.tif;
@@ -499,6 +643,7 @@ export class PredyxTrade extends KitElement {
         this.result = this.receipt(result, status, request);
         this.amount = '';
         this.sharesIn = '';
+        this.sellShares = null;
         this.touched = new Set();
         this.emit<OrderPlacedDetail>('order-placed', { marketId: m.marketId, outcomeId: this.outcomeId, kind: this.kind, side: this.side, request, result });
       }
@@ -526,7 +671,7 @@ export class PredyxTrade extends KitElement {
       if (this.side === 'buy') {
         const spent = 'amountSats' in request && request.amountSats ? request.amountSats : o.amountSats;
         if (spent) lines.push(`${this.t('trade.receipt.spent')}: ${this.money(spent)}`);
-        lines.push(this.t('trade.receipt.payout', { amount: this.money(Unit.sharesValueSats(o.filledShares, 1)), outcome }));
+        lines.push(this.t('trade.receipt.payout', { amount: this.money(this.winPayout(o.filledShares)), outcome }));
       } else if (o.proceedsSats) lines.push(`${this.t('trade.receipt.received')}: ${this.money(o.proceedsSats)}`);
       return { ok: true, title: this.t('trade.receipt.title'), text: this.t('trade.accepted'), lines };
     }
@@ -569,16 +714,16 @@ export class PredyxTrade extends KitElement {
           )}
         </div>
 
-        <div class="field">
-          <label for="kind">${this.t('trade.orderType')}</label>
-          <select id="kind" class="input" .value=${this.kind} @change=${(e: Event) => this.set({ kind: (e.target as HTMLSelectElement).value as OrderKind })}>
-            ${(['market', 'limit', 'stopLimit', 'stopMarket'] as const).map((k) => html`<option value=${k} ?selected=${this.kind === k}>${this.t(`trade.type.${k}` as StringKey)}</option>`)}
-          </select>
-        </div>
+        ${this.kinds.length > 1
+          ? html`<div class="field">
+              <label for="kind">${this.t('trade.orderType')}</label>
+              <select id="kind" class="input" .value=${this.kind} @change=${(e: Event) => this.set({ kind: (e.target as HTMLSelectElement).value as OrderKind })}>
+                ${this.kinds.map((k) => html`<option value=${k} ?selected=${this.kind === k}>${this.t(`trade.type.${k}` as StringKey)}</option>`)}
+              </select>
+            </div>`
+          : nothing}
 
-        ${this.kind === 'market' && this.side === 'buy'
-          ? this.numberField('amount', this.t('trade.amount', { unit: this.kit.unit.isSats ? this.t('common.sats') : (this.kit.unit.symbol ?? this.kit.unit.code) }), this.amount, (v) => this.set({ amount: v }), show('amount'), avail !== null && avail > 0n ? () => this.set({ amount: this.kit.unit.fromSats(avail) }) : null, this.kit.unit.decimals > 0 ? 'decimal' : 'numeric')
-          : this.numberField('shares', this.t('trade.shares'), this.sharesIn, (v) => this.set({ sharesIn: v }), show('shares'), this.side === 'sell' && held > 0 ? () => this.set({ sharesIn: String(held) }) : null, 'decimal', held > 0 ? this.t('trade.youHold', { n: this.shares(held) }) : undefined)}
+        ${this.renderAmount(show('amount'), avail, held)}
         ${this.renderQuick(held)}
 
         ${this.kind === 'stopLimit' || this.kind === 'stopMarket' || this.kind === 'limit'
@@ -609,17 +754,67 @@ export class PredyxTrade extends KitElement {
     </section>`;
   }
 
-  /** Quick amounts: +100 / +1,000 / +10,000 sats for a market buy; 25 % / 50 % / all of the holding for a sell. */
+  /**
+   * The one input of the panel: an amount in the site's unit. Buy: what to spend; sell: what to
+   * receive; limit / stop: the order's value at its price. Never a number of shares.
+   */
+  private renderAmount(error: string | undefined, avail: bigint | null, held: number) {
+    const unit = this.kit.unit.isSats ? this.t('common.sats') : (this.kit.unit.symbol ?? this.kit.unit.code);
+    const label =
+      this.kind !== 'market' ? this.t('trade.amountOrder', { unit }) : this.side === 'sell' ? this.t('trade.amountSell', { unit }) : this.t('trade.amount', { unit });
+    const all = this.sellAllQuote?.data;
+    const onMax =
+      this.side === 'buy'
+        ? avail !== null && avail > 0n
+          ? () => this.set({ amount: this.kit.unit.fromSats(avail) }, 'amount')
+          : null
+        : this.kind === 'market' && held >= 1
+          ? () => this.sellPart(1)
+          : null;
+    const hint = this.side === 'sell' && this.kind === 'market' && all ? this.t('trade.canReceive', { amount: this.money(all.amountSats) }) : undefined;
+    return this.numberField(
+      'amount',
+      label,
+      this.amount,
+      (v) => {
+        this.sellShares = null; // typing means "this much money"
+        this.set({ amount: v });
+      },
+      error,
+      onMax,
+      this.kit.unit.decimals > 0 ? 'decimal' : 'numeric',
+      hint,
+    );
+  }
+
+  /** Sells a part of the holding: exact whole shares, shown as what they pay (server quote). */
+  private sellPart(f: number): void {
+    const held = Math.floor(this.heldShares());
+    const n = f >= 1 ? held : Math.floor(held * f);
+    if (n < 1) return;
+    this.set({ amount: '' }, 'amount');
+    this.sellShares = n;
+    const key = this.quoteKey();
+    void this.updateComplete.then(async () => {
+      // show the money those shares bring in the field itself
+      for (let i = 0; i < 40 && this.quote?.key === key && this.quote.state === 'loading'; i++) await new Promise((r) => setTimeout(r, 50));
+      const q = this.readyQuote();
+      if (q?.side === 'sell' && this.sellShares === n) this.amount = this.kit.unit.fromSats(BigInt(q.amountSats));
+    });
+  }
+
+  /** Quick amounts: +100 / +1,000 / +10,000 for a buy; 25 % / 50 % / all of the holding for a market sell. */
   private renderQuick(held: number) {
-    if (this.kind === 'market' && this.side === 'buy') {
+    if (this.side === 'buy') {
       return html`<div class="quick" part="quick">${[100n, 1_000n, 10_000n].map((s) => html`<button type="button" class="btn sm" @click=${() => this.quickAdd(s)}>+${this.money(s, { compact: true })}</button>`)}</div>`;
     }
-    if (this.side === 'sell' && held > 0) {
-      const part = (f: number) => Math.floor(held * f * 100) / 100;
+    if (this.kind === 'market' && held >= 1) {
+      const on = (n: number) => this.sellShares === n;
+      const h = Math.floor(held);
       return html`<div class="quick" part="quick">
-        <button type="button" class="btn sm" @click=${() => this.set({ sharesIn: String(part(0.25)) }, 'shares')}>25%</button>
-        <button type="button" class="btn sm" @click=${() => this.set({ sharesIn: String(part(0.5)) }, 'shares')}>50%</button>
-        <button type="button" class="btn sm" @click=${() => this.set({ sharesIn: String(held) }, 'shares')}>${this.t('trade.all')}</button>
+        <button type="button" class="btn sm" aria-pressed=${on(Math.floor(h * 0.25)) ? 'true' : 'false'} @click=${() => this.sellPart(0.25)}>25%</button>
+        <button type="button" class="btn sm" aria-pressed=${on(Math.floor(h * 0.5)) ? 'true' : 'false'} @click=${() => this.sellPart(0.5)}>50%</button>
+        <button type="button" class="btn sm" aria-pressed=${on(h) ? 'true' : 'false'} @click=${() => this.sellPart(1)}>${this.t('trade.all')}</button>
       </div>`;
     }
     return nothing;

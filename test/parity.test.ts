@@ -178,7 +178,7 @@ describe('<predyx-markets>: sorts, filters, layouts', () => {
 describe('<predyx-market>: order book ladder', () => {
   it('shows asks above bids with spread and totals; a level prefills a limit order in the trade panel', async () => {
     const book = { marketId: M1, outcomeId: 'y', bids: [{ price: 0.58, shares: 100 }], asks: [{ price: 0.62, shares: 200 }, { price: 0.64, shares: 50 }], sequence: 1 };
-    configure({ api: { fetch: backend({ [`/markets/${M1}`]: market(M1, 'Q'), [`/markets/${M1}/prices`]: prices(M1), [`/markets/${M1}/chart`]: { marketId: M1, period: '1d', points: [] }, [`/markets/${M1}/orderbook`]: book, [`/markets/${M1}/trades`]: { trades: [] }, '/me': 401 }) }, locale: 'en', stream: { pollMs: 0 } });
+    configure({ api: { fetch: backend({ [`/markets/${M1}`]: market(M1, 'Q', { pricing: 'clob' }), [`/markets/${M1}/prices`]: prices(M1), [`/markets/${M1}/chart`]: { marketId: M1, period: '1d', points: [] }, [`/markets/${M1}/orderbook`]: book, [`/markets/${M1}/trades`]: { trades: [] }, '/me': 401 }) }, locale: 'en', stream: { pollMs: 0 } });
     const el = await mount('predyx-market', { 'market-id': M1 });
     const rows = [...el.shadowRoot!.querySelectorAll('.ladder tbody tr')].map((r) => r.className.trim());
     expect(rows).toEqual(['lv ask', 'lv ask', 'mid', 'lv bid']);
@@ -198,8 +198,16 @@ describe('<predyx-trade>', () => {
   const me = { externalUserId: 'u', displayName: null, status: 'ACTIVE', availableSats: '50000', lockedSats: '0', createdAt: '' };
   const routes = (extra: Record<string, unknown> = {}) => ({ [`/markets/${M1}`]: market(M1, 'Q'), [`/markets/${M1}/prices`]: prices(M1, 0.5), '/me': me, '/me/positions': { positions: [] }, ...extra });
 
-  it('quick amounts add sats; the preview shows fee, to win and return', async () => {
-    configure({ api: { fetch: backend(routes()) }, locale: 'en', stream: { pollMs: 0 } });
+  const buyQuote = { side: 'buy', marketId: M1, outcomeId: 'y', amountSats: '2000', shares: 3960, costSats: '1980', feeSats: '20', totalSats: '2000', averagePrice: 0.5, price: 0.5, priceImpact: 0, maxPayoutSats: '3960' };
+  const waitQuote = async (el: HTMLElement) => {
+    await new Promise((r) => setTimeout(r, 320));
+    await settle(el);
+  };
+
+  it('quick amounts add sats; the preview is the server quote: shares, fee, to win after the win fee, return', async () => {
+    const urls: string[] = [];
+    const fetchFn = backend(routes({ [`/markets/${M1}/quote`]: buyQuote }));
+    configure({ api: { fetch: (async (u: RequestInfo | URL, i?: RequestInit) => (urls.push(String(u)), fetchFn(u, i))) as typeof fetch }, locale: 'en', stream: { pollMs: 0 } });
     const el = await mount('predyx-trade', { 'market-id': M1, 'outcome-id': 'y' });
     const quick = [...el.shadowRoot!.querySelectorAll('.quick button')] as HTMLButtonElement[];
     expect(quick.map((b) => b.textContent!.trim())).toEqual(['+100 sats', '+1,000 sats', '+10K sats']);
@@ -207,10 +215,78 @@ describe('<predyx-trade>', () => {
     quick[1]!.click();
     await settle(el);
     expect(el.amount).toBe('2000');
+    expect(deepText(el)).toContain('Estimated shares—'); // no spot-price guess while the quote runs
+    await waitQuote(el);
     const text = deepText(el);
+    expect(text).toContain('Estimated shares3,960');
     expect(text).toContain('Fee (estimate)20 sats');
-    expect(text).toContain('To win4,000 sats');
-    expect(text).toContain('Return if it wins+100%');
+    expect(text).toContain('To win3,959 sats'); // floor(shares - win fee - 1)
+    expect(text).toMatch(/Return if it wins\+9[78]/);
+    const q = new URL(urls.find((u) => u.includes('/quote?'))!, 'http://x').searchParams;
+    expect(Object.fromEntries(q)).toMatchObject({ outcomeId: 'y', side: 'buy', amountSats: '2000' });
+    // no share field anywhere
+    expect(el.shadowRoot!.querySelector('#shares')).toBeNull();
+  });
+
+  it('sell by amount: the quote says how many shares it takes; the order goes out as an amount', async () => {
+    const writes: Array<{ method: string; url: string; body: any }> = [];
+    const sellQuote = { side: 'sell', marketId: M1, outcomeId: 'y', amountSats: '1003', shares: 2100, grossSats: '1015', feeSats: '12', averagePrice: 0.483, price: 0.5, priceImpact: -0.034 };
+    const allQuote = { ...sellQuote, amountSats: '2400', shares: 5000, grossSats: '2430' };
+    const r = routes({ '/me/positions': { positions: [{ marketId: M1, outcomeId: 'y', shares: 5000, costBasisSats: '2500' }] } });
+    const fetchFn = backend(r, writes);
+    configure({
+      api: { fetch: (async (u: RequestInfo | URL, i?: RequestInit) => (String(u).includes('/quote?') ? Response.json(String(u).includes('shares=') ? allQuote : sellQuote) : fetchFn(u, i))) as typeof fetch },
+      locale: 'en',
+      stream: { pollMs: 0 },
+    });
+    const el = await mount('predyx-trade', { 'market-id': M1, 'outcome-id': 'y', side: 'sell' });
+    await waitQuote(el);
+    expect(deepText(el)).toContain('Your position pays up to 2,400 sats now');
+    el.amount = '1000';
+    await settle(el);
+    await waitQuote(el);
+    expect(deepText(el)).toContain('Shares sold2,100');
+    expect(deepText(el)).toContain('You receive1,003 sats');
+    (el.shadowRoot!.querySelector('form') as HTMLFormElement).dispatchEvent(new Event('submit', { cancelable: true }));
+    await settle(el);
+    expect(writes.at(-1)!.body).toMatchObject({ side: 'sell', amountSats: '1000' });
+    expect(writes.at(-1)!.body.shares).toBeUndefined();
+    // more than the position pays: refused before sending
+    el.amount = '5000';
+    await settle(el);
+    (el.shadowRoot!.querySelector('form') as HTMLFormElement).dispatchEvent(new Event('submit', { cancelable: true }));
+    await settle(el);
+    expect(deepText(el)).toContain('Your position pays at most 2,400 sats now.');
+    // "All" sells the exact holding
+    (el.shadowRoot!.querySelectorAll('.quick button')[2] as HTMLButtonElement).click();
+    await waitQuote(el);
+    expect(el.amount).toBe('2400');
+    (el.shadowRoot!.querySelector('form') as HTMLFormElement).dispatchEvent(new Event('submit', { cancelable: true }));
+    await settle(el);
+    expect(writes.at(-1)!.body).toMatchObject({ side: 'sell', shares: 5000 });
+  });
+
+  it('limit orders by amount (whole shares at the price, whole cents); none on an LMSR market', async () => {
+    const writes: Array<{ method: string; url: string; body: any }> = [];
+    configure({ api: { fetch: backend(routes({ [`/markets/${M1}`]: market(M1, 'Q', { pricing: 'clob' }) }), writes) }, locale: 'en', stream: { pollMs: 0 } });
+    const el = await mount('predyx-trade', { 'market-id': M1, 'outcome-id': 'y', kind: 'limit' });
+    el.amount = '1000';
+    el.limitIn = '62.5';
+    await settle(el);
+    (el.shadowRoot!.querySelector('form') as HTMLFormElement).dispatchEvent(new Event('submit', { cancelable: true }));
+    await settle(el);
+    expect(deepText(el)).toContain('Use whole cents from 1 to 99.');
+    el.limitIn = '62';
+    await settle(el);
+    expect(deepText(el)).toContain('Estimated shares1,612'); // floor(1000 / 0.62)
+    (el.shadowRoot!.querySelector('form') as HTMLFormElement).dispatchEvent(new Event('submit', { cancelable: true }));
+    await settle(el);
+    expect(writes.at(-1)!.body).toMatchObject({ type: 'limit', side: 'buy', amountSats: '1000', price: 0.62 });
+
+    configure({ api: { fetch: backend(routes()) }, locale: 'en', stream: { pollMs: 0 } });
+    const lmsr = await mount('predyx-trade', { 'market-id': M1, 'outcome-id': 'y', kind: 'limit' });
+    expect(lmsr.shadowRoot!.querySelector('#kind')).toBeNull();
+    expect(lmsr.kind).toBe('market');
   });
 
   it('a filled order shows a receipt', async () => {
@@ -223,7 +299,7 @@ describe('<predyx-trade>', () => {
     const receipt = el.shadowRoot!.querySelector('[part="receipt"]')!.textContent!.replace(/\s+/g, ' ');
     expect(receipt).toContain('Order filled');
     expect(receipt).toContain('Shares: 4,000 @ 50%');
-    expect(receipt).toContain('Pays 4,000 sats if Yes wins');
+    expect(receipt).toContain('Pays 3,999 sats if Yes wins'); // after the win fee and the 1 sat
   });
 });
 
