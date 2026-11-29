@@ -82,6 +82,17 @@ export class PredyxNotifications extends KitElement {
         right: auto;
         left: 16px;
       }
+      /* Phones: the bottom belongs to the market page's trade bar; toasts go on top, full width. */
+      @media (max-width: 640px) {
+        :host,
+        :host([position]) {
+          bottom: auto;
+          top: 12px;
+          left: 12px;
+          right: 12px;
+          width: auto;
+        }
+      }
       ol {
         list-style: none;
         margin: 0;

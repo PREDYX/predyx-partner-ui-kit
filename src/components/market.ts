@@ -42,6 +42,8 @@ export class PredyxMarket extends KitElement {
     book: { state: true },
     feedMode: { state: true },
     trades: { state: true },
+    narrow: { state: true },
+    sheetOpen: { state: true },
   };
 
   declare marketId: string | undefined;
@@ -55,6 +57,8 @@ export class PredyxMarket extends KitElement {
   declare book: Load<OrderBook | null>;
   declare feedMode: FeedMode;
   declare trades: PublicTrade[];
+  declare narrow: boolean;
+  declare sheetOpen: boolean;
   private seq = 0;
   private unsubscribe: (() => void) | null = null;
   private offMode: (() => void) | null = null;
@@ -71,6 +75,8 @@ export class PredyxMarket extends KitElement {
     this.book = { state: 'idle' };
     this.feedMode = 'off';
     this.trades = [];
+    this.narrow = false;
+    this.sheetOpen = false;
   }
 
   static override styles = [
@@ -91,6 +97,73 @@ export class PredyxMarket extends KitElement {
           position: sticky;
           top: calc(var(--p-space) * 2);
         }
+      }
+      .dock {
+        position: sticky;
+        bottom: 0;
+        z-index: 5;
+        display: grid;
+        grid-auto-flow: column;
+        grid-auto-columns: 1fr;
+        gap: var(--p-space);
+        padding: var(--p-space) 0 calc(var(--p-space) + env(safe-area-inset-bottom, 0px));
+        background: linear-gradient(to top, var(--p-bg, #fff) 75%, transparent);
+      }
+      .dock .btn {
+        min-height: 48px;
+        display: flex;
+        justify-content: space-between;
+        gap: var(--p-space);
+        font-weight: 600;
+      }
+      .dock .btn.buy {
+        background: var(--p-positive);
+        border-color: var(--p-positive);
+        color: var(--p-on-positive, #fff);
+      }
+      .dock .btn.sell {
+        background: var(--p-negative);
+        border-color: var(--p-negative);
+        color: var(--p-on-negative, #fff);
+      }
+      dialog.sheet {
+        margin: auto 0 0 0;
+        width: 100%;
+        max-width: 100%;
+        max-height: 88vh;
+        overflow: auto;
+        border: 0;
+        border-radius: 16px 16px 0 0;
+        padding: calc(var(--p-space) * 1.5) var(--p-space) calc(var(--p-space) * 2 + env(safe-area-inset-bottom, 0px));
+        background: var(--p-bg, #fff);
+        color: inherit;
+      }
+      dialog.sheet::backdrop {
+        background: rgb(0 0 0 / 0.45);
+      }
+      dialog.sheet {
+        box-sizing: border-box;
+      }
+      dialog.sheet .sheet-head {
+        display: grid;
+        grid-template-columns: 1fr auto 1fr;
+        align-items: center;
+        margin-bottom: var(--p-space);
+      }
+      dialog.sheet .grab {
+        grid-column: 2;
+        width: 40px;
+        height: 4px;
+        border-radius: 2px;
+        background: var(--p-border, #ccc);
+      }
+      dialog.sheet .sheet-head .btn {
+        grid-column: 3;
+        justify-self: end;
+      }
+      dialog.sheet predyx-trade {
+        display: block;
+        width: 100%;
       }
       .main {
         display: grid;
@@ -297,6 +370,7 @@ export class PredyxMarket extends KitElement {
     super.connectedCallback();
     this.offMode = this.kit.feed.onMode((m) => (this.feedMode = m));
     if (this.marketId && this.market.state === 'idle') void this.load();
+    this.watchWidth();
   }
 
   override disconnectedCallback(): void {
@@ -305,6 +379,8 @@ export class PredyxMarket extends KitElement {
     this.unsubscribe = null;
     this.offMode?.();
     if (this.bookTimer) clearTimeout(this.bookTimer);
+    this.resizer?.disconnect();
+    this.resizer = null;
   }
 
   protected override onKitChanged(): void {
@@ -484,29 +560,96 @@ export class PredyxMarket extends KitElement {
     }
     const m = this.market.data;
     const withTrade = !this.noTrade;
+    const trade = html`<predyx-trade
+      part="trade"
+      .market=${m}
+      .livePrices=${this.prices}
+      .outcomeId=${this.outcomeId}
+      .locale=${this.locale}
+      .baseUrl=${this.baseUrl}
+      .theme=${this.theme}
+      @predyx-outcome-change=${(e: CustomEvent<{ outcomeId: string }>) => this.selectOutcome(e.detail.outcomeId)}
+      @predyx-order-placed=${() => this.closeSheet()}
+    ></predyx-trade>`;
+    // Narrow (a phone): the trade panel is not buried below the page. A bar stays at the bottom
+    // with the outcomes and their prices; a tap opens the panel as a sheet from the bottom.
+    const narrow = withTrade && this.narrow;
     return html`
-      <div class="layout ${withTrade ? 'with-trade' : ''}" part="root">
+      <div class="layout ${withTrade && !narrow ? 'with-trade' : ''}" part="root">
         <div class="main">
           ${this.renderHead(m)} ${this.renderOutcomes(m)} ${this.renderChart(m)} ${this.renderBook(m)} ${this.renderTrades(m)}
           ${this.renderAbout(m)}
         </div>
-        ${withTrade
-          ? html`<div class="side">
-              <predyx-trade
-                part="trade"
-                .market=${m}
-                .livePrices=${this.prices}
-                .outcomeId=${this.outcomeId}
-                .locale=${this.locale}
-                .baseUrl=${this.baseUrl}
-                .theme=${this.theme}
-                @predyx-outcome-change=${(e: CustomEvent<{ outcomeId: string }>) => this.selectOutcome(e.detail.outcomeId)}
-              ></predyx-trade>
-              <slot name="aside"></slot>
-            </div>`
-          : nothing}
+        ${withTrade && !narrow ? html`<div class="side">${trade}<slot name="aside"></slot></div>` : nothing}
+        ${narrow ? this.renderDock(m) : nothing}
       </div>
+      ${narrow
+        ? html`<dialog class="sheet" part="trade-sheet" aria-label=${this.t('trade.title')} @close=${() => (this.sheetOpen = false)} @click=${(e: Event) => e.target === e.currentTarget && this.closeSheet()}>
+            <div class="sheet-head"><span class="grab" aria-hidden="true"></span><button type="button" class="btn sm" @click=${() => this.closeSheet()}>${this.t('common.close')}</button></div>
+            ${trade}
+          </dialog>`
+        : nothing}
     `;
+  }
+
+  /** The bottom bar on a phone: one button per outcome (binary: Yes / No) with its price. */
+  private renderDock(m: Market) {
+    const open = liveStatus(m) === 'open';
+    const sel = m.outcomes.find((o) => o.outcomeId === this.outcomeId) ?? m.outcomes[0];
+    const choices =
+      m.type === 'binary'
+        ? m.outcomes.slice(0, 2).map((o, i) => ({ id: o.outcomeId, label: o.title, price: this.priceOf(o.outcomeId), cls: i === 0 ? 'buy' : 'sell' }))
+        : sel
+          ? [
+              { id: sel.outcomeId, label: `${sel.title} · ${this.t('common.yes')}`, price: this.priceOf(sel.outcomeId), cls: 'buy' },
+              ...(sel.noOutcomeId ? [{ id: sel.noOutcomeId, label: `${this.t('common.no')}`, price: this.noPriceOf(sel.outcomeId), cls: 'sell' }] : []),
+            ]
+          : [];
+    return html`<div class="dock" part="trade-dock">
+      ${choices.map(
+        (c) => html`<button type="button" class="btn ${c.cls}" ?disabled=${!open} @click=${() => this.openSheet(c.id)}>
+          <span>${c.label}</span><b class="num">${this.price(c.price)}</b>
+        </button>`,
+      )}
+    </div>`;
+  }
+
+  private noPriceOf(outcomeId: string): number | null {
+    const row = this.prices?.outcomes?.find((o) => o.outcomeId === outcomeId);
+    return row?.noPrice ?? (row?.price != null ? 1 - row.price : null);
+  }
+
+  private openSheet(outcomeId?: string, side: 'buy' | 'sell' = 'buy'): void {
+    if (outcomeId) this.selectOutcome(outcomeId);
+    const dlg = (this.renderRoot as ShadowRoot).querySelector<HTMLDialogElement>('dialog.sheet');
+    const trade = dlg?.querySelector('predyx-trade');
+    if (trade && trade.side !== side) trade.side = side;
+    if (dlg && !dlg.open) {
+      dlg.showModal();
+      this.sheetOpen = true;
+    }
+  }
+
+  private closeSheet(): void {
+    const dlg = (this.renderRoot as ShadowRoot).querySelector<HTMLDialogElement>('dialog.sheet');
+    if (dlg?.open) dlg.close();
+    this.sheetOpen = false;
+  }
+
+  private resizer: ResizeObserver | null = null;
+
+  /** Narrow layout below 860 px of the element's own width (same breakpoint as the two columns). */
+  private watchWidth(): void {
+    if (this.resizer || typeof ResizeObserver === 'undefined') return;
+    this.resizer = new ResizeObserver((entries) => {
+      const w = entries[0]?.contentRect.width ?? this.clientWidth;
+      const narrow = w > 0 && w < 860;
+      if (narrow !== this.narrow) {
+        if (!narrow) this.closeSheet();
+        this.narrow = narrow;
+      }
+    });
+    this.resizer.observe(this);
   }
 
   private renderHead(m: Market) {
@@ -652,6 +795,7 @@ export class PredyxMarket extends KitElement {
   private pickLevel(price: number, side: 'ask' | 'bid'): void {
     const detail = { marketId: this.marketId!, outcomeId: this.outcomeId!, price, side: side === 'ask' ? 'buy' : 'sell' } as const;
     if (!this.emit('book-select', detail, true)) return;
+    if (this.narrow) this.openSheet(undefined, detail.side);
     (this.renderRoot as ShadowRoot).querySelector('predyx-trade')?.prefill({ side: detail.side, price });
   }
 
