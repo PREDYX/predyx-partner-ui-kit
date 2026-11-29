@@ -75,6 +75,20 @@ export class PredyxMarketCard extends KitElement {
   private offWatch: (() => void) | null = null;
   private subscribedTo: string | null = null;
   private sparkFor: string | null = null;
+  private seen: IntersectionObserver | null = null;
+
+  /** Runs once the card is (nearly) on screen: a long list does not read a chart per card up front. */
+  private whenVisible(fn: () => void): void {
+    this.seen?.disconnect();
+    if (typeof IntersectionObserver === 'undefined') return fn();
+    this.seen = new IntersectionObserver((entries) => {
+      if (!entries.some((e) => e.isIntersecting)) return;
+      this.seen?.disconnect();
+      this.seen = null;
+      fn();
+    }, { rootMargin: '200px' });
+    this.seen.observe(this);
+  }
   private clock: ReturnType<typeof setInterval> | null = null;
   private seq = 0;
 
@@ -415,6 +429,8 @@ export class PredyxMarketCard extends KitElement {
 
   override disconnectedCallback(): void {
     super.disconnectedCallback();
+    this.seen?.disconnect();
+    this.seen = null;
     this.stopLive();
     this.offWatch?.();
     if (this.clock) clearInterval(this.clock);
@@ -480,7 +496,7 @@ export class PredyxMarketCard extends KitElement {
     this.goLive(m);
     // The 1-day change comes with the prices; the day's chart only for the spark line.
     const wantsSpark = m.type === 'binary' && m.status !== 'resolved' && this.variant === 'spark';
-    if (wantsSpark && this.sparkFor !== m.marketId) void this.loadSpark(m, seq);
+    if (wantsSpark && this.sparkFor !== m.marketId) this.whenVisible(() => void this.loadSpark(m, seq));
   }
 
   private goLive(m: Market): void {
