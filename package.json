@@ -19,6 +19,10 @@
       "types": "./dist/types/index.d.ts",
       "import": "./dist/predyx-ui-kit.js"
     },
+    "./core": {
+      "types": "./dist/types/core.d.ts",
+      "import": "./dist/core.js"
+    },
     "./bundle": "./dist/predyx-ui-kit.bundle.js"
   },
   "sideEffects": [

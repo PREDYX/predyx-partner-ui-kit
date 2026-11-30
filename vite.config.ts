@@ -22,10 +22,14 @@ export default defineConfig(({ mode }) => {
       outDir: book ? 'dist/book' : 'dist',
       sourcemap: !book,
       lib: {
-        entry: fileURLToPath(new URL('src/index.ts', import.meta.url)),
+        // The ES build has a second entry, `core` (no elements registered), sharing one chunk.
+        entry:
+          bundle || book
+            ? fileURLToPath(new URL('src/index.ts', import.meta.url))
+            : { 'predyx-ui-kit': fileURLToPath(new URL('src/index.ts', import.meta.url)), core: fileURLToPath(new URL('src/core.ts', import.meta.url)) },
         formats: [book ? 'iife' : 'es'],
         name: 'PredyxKit',
-        fileName: () => (book ? 'kit.iife.js' : bundle ? 'predyx-ui-kit.bundle.js' : 'predyx-ui-kit.js'),
+        fileName: (_format, name) => (book ? 'kit.iife.js' : bundle ? 'predyx-ui-kit.bundle.js' : `${name}.js`),
       },
       rollupOptions: {
         // The ES build leaves Lit to the partner's bundler; the bundle and book builds inline
