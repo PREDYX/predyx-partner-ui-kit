@@ -134,7 +134,16 @@ export class PredyxTransactions extends KitElement {
 
   private soon: ReturnType<typeof setTimeout> | null = null;
 
+  protected override onSessionReset(): void {
+    if (this.soon) clearTimeout(this.soon);
+    this.seq++;
+    this.data = { state: 'idle' };
+  }
+
+  private seq = 0;
+
   async load(quiet = false): Promise<void> {
+    const seq = ++this.seq;
     if (!quiet || this.data.state !== 'ready') this.data = { state: 'loading' };
     try {
       const page = await this.api.transactions({ limit: this.limit });
@@ -142,8 +151,10 @@ export class PredyxTransactions extends KitElement {
       const markets = new Map<string, Market>();
       const ids = [...new Set(list.map((t) => t.marketId).filter((x): x is string => !!x))];
       for (const r of await pool(ids, 4, (id) => this.api.market(id))) if (r.status === 'fulfilled') markets.set(r.value.marketId, r.value);
+      if (seq !== this.seq) return;
       this.data = { state: 'ready', data: { list, markets } };
     } catch (error) {
+      if (seq !== this.seq) return;
       if (error instanceof KitError && error.isAuth) this.data = { state: 'ready', data: 'signed-out' };
       else if (error instanceof KitError && error.status === 404) this.data = { state: 'ready', data: 'unavailable' };
       else this.data = { state: 'error', error };
@@ -188,13 +199,19 @@ export class PredyxTransactions extends KitElement {
           const stake = t.stakeSats && /^\d+$/.test(String(t.stakeSats)) && raw.startsWith('-') ? `-${t.stakeSats}` : null;
           const amount = stake ?? raw;
           const neg = amount.startsWith('-');
+          // An order lock or release moves money between available and locked (balance change 0):
+          // the amount moved is shown, unsigned and neutral (the type says which way).
+          const locked = t.lockedSats && /^\d+$/.test(String(t.lockedSats)) && !/[1-9]/.test(raw) ? String(t.lockedSats) : null;
           const title = m?.title ?? t.marketId ?? '';
           const link = m && this.marketHref ? html`<a href=${this.marketHref.replace('{id}', encodeURIComponent(m.marketId))}>${title}</a>` : title || html`<span class="muted">—</span>`;
+          const cell = locked
+            ? html`<td class="r num" part="locked">${this.money(locked)}</td>`
+            : html`<td class="r num ${neg ? 'neg' : /[1-9]/.test(amount) ? 'pos' : ''}">${/^-?\d+$/.test(amount) ? this.money(amount, { signed: true }) : amount}</td>`;
           return html`<tr>
             <td class="when">${this.date(t.createdAt, true)}</td>
             <td>${this.typeLabel(t.type)}</td>
             <td>${link}</td>
-            <td class="r num ${neg ? 'neg' : /[1-9]/.test(amount) ? 'pos' : ''}">${/^-?\d+$/.test(amount) ? this.money(amount, { signed: true }) : amount}</td>
+            ${cell}
           </tr>`;
         })}
       </tbody>

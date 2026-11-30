@@ -34,12 +34,34 @@ export function applyOptions(m: Pick<KitModule, 'configure'>, options: KitOption
   return true;
 }
 
+let pendingUser: { key: unknown } | null = null;
+
+/**
+ * The signed-in user of the provider (`userKey`). Before the kit has loaded it is only noted (the
+ * kit records it as the first user when it loads); afterwards a different key resets the session.
+ */
+export function applyUserKey(userKey: unknown): void {
+  if (userKey === undefined) return;
+  if (loaded) loaded.resetSession(userKey);
+  else pendingUser = { key: userKey };
+}
+
+/**
+ * Resets the kit's per-user state now (the kit's `resetSession()`), for code outside the
+ * provider, e.g. right after your sign-out call. Does nothing before the kit has loaded (nothing
+ * was shown yet). Prefer the provider's `userKey` prop.
+ */
+export function resetSession(userKey?: unknown): void {
+  loaded?.resetSession(userKey);
+}
+
 /** The kit module (loaded once; registers every `<predyx-*>` element). Rejects on the server. */
 export function loadKit(): Promise<KitModule> {
   if (!isBrowser()) return Promise.reject(new Error('@predyx/partner-ui-kit runs in the browser only'));
   loading ??= import('@predyx/partner-ui-kit/core')
     .then((core) => {
       if (pending) applyOptions(core, pending.options, pending.key);
+      if (pendingUser) core.resetSession(pendingUser.key);
       return import('@predyx/partner-ui-kit');
     })
     .then((m) => (loaded = m));
@@ -55,4 +77,5 @@ export function kitIfLoaded(): KitModule | null {
 export function forgetAppliedOptions(): void {
   applied = null;
   pending = null;
+  pendingUser = null;
 }

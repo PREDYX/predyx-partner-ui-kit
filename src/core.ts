@@ -3,7 +3,7 @@
  * registering any element. Import it to configure the kit before the elements load (the React
  * package does), or in code that only needs the data layer.
  */
-export { configure, getKit, onKitChange, resetKit, type Kit, type KitOptions } from './core/config.js';
+export { configure, getKit, onKitChange, resetKit, resetSession, type Kit, type KitOptions } from './core/config.js';
 export { PredyxApi, KitError, newIdempotencyKey, buildUrl, type ApiOptions } from './core/api.js';
 export { Unit, SATS_PER_SHARE, type UnitConfig, type Rounding } from './core/units.js';
 export { formatMoney, formatPrice, formatShares, wholeShares, formatDecimal, formatDate, formatRelative, percentToPrice, type PriceFormat, type MoneyOptions } from './core/format.js';

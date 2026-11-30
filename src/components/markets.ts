@@ -1,5 +1,5 @@
 import { css, html, nothing } from 'lit';
-import { liveStatus, outcomeChange } from '../core/market-state.js';
+import { isSettled, isVoided, liveStatus, outcomeChange, winnerOf } from '../core/market-state.js';
 import type { StringKey } from '../core/i18n.js';
 import { marketOf, type SiteEvent } from '../core/site-events.js';
 import type { Market, Prices } from '../core/types.js';
@@ -519,7 +519,8 @@ export class PredyxMarkets extends KitElement {
    */
   private async loadPrices(markets: Market[], seq: number): Promise<void> {
     const shown = this.max ? markets.slice(0, this.max + 1) : markets;
-    const open = shown.filter((m) => m.status !== 'resolved');
+    // resolved markets show their final prices; voided ones keep their last prices
+    const open = shown.filter((m) => m.status !== 'resolved' || isVoided(m));
     const got = await Promise.allSettled(open.map((m) => this.kit.feed.get(m.marketId)));
     if (seq !== this.seq) return;
     const next = new Map(this.prices);
@@ -561,7 +562,7 @@ export class PredyxMarkets extends KitElement {
     const out = markets.filter(
       (m) =>
         // The status filter is also applied here, in case a backend ignores it.
-        (this.status === 'all' || (this.status === 'resolved') === (m.status === 'resolved')) &&
+        (this.status === 'all' || (this.status === 'resolved') === isSettled(m)) &&
         // an 'open' list shows only markets that can be traded now (not past their end time, not paused)
         (this.status !== 'open' || liveStatus(m) === 'open') &&
         (!this.category || m.categories.includes(this.category)) &&
@@ -753,13 +754,14 @@ export class PredyxMarkets extends KitElement {
   private renderTable(shown: Market[]) {
     const lead = (m: Market) => {
       const p = this.prices.get(m.marketId);
-      if (m.status === 'resolved') return m.outcomes.find((o) => o.outcomeId === m.winningOutcomeId)?.title ?? '—';
+      if (isVoided(m)) return html`<span class="muted">${this.t('status.voided')}</span>`;
+      if (isSettled(m)) return html`<b class="pos">✓ ${winnerOf(m)?.title ?? '—'}</b>`;
       const rows = m.outcomes.map((o) => ({ o, p: p?.outcomes?.find((x) => x.outcomeId === o.outcomeId)?.price ?? null }));
       const top = m.type === 'binary' ? rows[0] : [...rows].sort((a, b) => (b.p ?? -1) - (a.p ?? -1))[0];
       return top ? `${top.o.title} ${this.price(top.p)}` : '—';
     };
     const change = (m: Market) => {
-      if (m.status === 'resolved') return '';
+      if (isSettled(m)) return '';
       const p = this.prices.get(m.marketId);
       const first = m.type === 'binary' ? m.outcomes[0]?.outcomeId : [...m.outcomes].sort((a, b) => (p?.outcomes.find((x) => x.outcomeId === b.outcomeId)?.price ?? -1) - (p?.outcomes.find((x) => x.outcomeId === a.outcomeId)?.price ?? -1))[0]?.outcomeId;
       const c = outcomeChange(p?.outcomes.find((x) => x.outcomeId === first));
@@ -777,7 +779,7 @@ export class PredyxMarkets extends KitElement {
       <tbody>
         ${shown.map(
           (m) => html`<tr>
-            <td class="t">${m.categories[0] ? html`<span class="tag">${capitalize(m.categories[0])}</span>` : nothing}${link(m)} ${m.status !== 'open' ? this.renderStatus(m.status) : nothing}</td>
+            <td class="t">${m.categories[0] ? html`<span class="tag">${capitalize(m.categories[0])}</span>` : nothing}${link(m)} ${liveStatus(m) !== 'open' ? this.renderStatus(liveStatus(m)) : nothing}</td>
             <td class="num">${lead(m)}</td>
             <td class="r num">${change(m)}</td>
             <td class="r num">${this.money(this.prices.get(m.marketId)?.volumeSats ?? m.volumeSats, { compact: true })}</td>

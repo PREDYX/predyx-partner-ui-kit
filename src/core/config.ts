@@ -47,11 +47,18 @@ export interface Kit {
   readonly events: SiteEvents;
   /** Increases on every configure(); components use it to know they must reload. */
   readonly version: number;
+  /**
+   * Increases on every resetSession(): the signed-in user changed. Components drop what they
+   * showed for the previous user (balance, positions, orders, history, toasts) and read again.
+   */
+  readonly session: number;
 }
 
 let options: KitOptions = {};
 let kit: Kit | null = null;
 let version = 0;
+let session = 0;
+let sessionKey: unknown = undefined;
 const listeners = new Set<(k: Kit) => void>();
 
 function pageLocale(): string {
@@ -74,6 +81,7 @@ function build(o: KitOptions, previous: Kit | null): Kit {
     priceFormat: o.priceFormat === 'cents' ? 'cents' : 'percent',
     events: new SiteEvents(o.events === true ? `${api.baseUrl.replace(/\/+$/, '')}/events` : o.events && typeof o.events === 'object' ? o.events.url : null),
     version: ++version,
+    session,
   };
 }
 
@@ -88,6 +96,42 @@ export function configure(next: KitOptions): Kit {
   listeners.forEach((fn) => fn(kit!));
   return kit;
 }
+
+/**
+ * The signed-in user on the partner's site changed (sign-out, another sign-in). Forgets every
+ * per-user read the kit holds (requests in flight are not shared with the new user), closes the
+ * per-user event connection and opens it again (with the new user's cookie), and makes every
+ * element on the page drop the previous user's data and load again. Public data (the price
+ * stream, the unit rate, strings) is kept.
+ *
+ * `userKey` (optional): the new user's id, or any value that changes with the user (null when
+ * signed out). With a key, a call with the same key as the last one does nothing, and the first
+ * key only records who is signed in, so it is safe to call on every render or route change.
+ * Without a key, the session is always reset.
+ */
+export function resetSession(userKey?: unknown): Kit {
+  const current = getKit();
+  if (userKey !== undefined) {
+    const first = !sessionKeySet;
+    const same = sessionKeySet && Object.is(sessionKey, userKey);
+    sessionKey = userKey;
+    sessionKeySet = true;
+    if (first || same) return current;
+  }
+  session++;
+  current.events.close();
+  kit = {
+    ...current,
+    // a fresh request layer: nothing in flight for the previous user is handed to the new one
+    api: current.api.withBaseUrl(current.api.baseUrl),
+    events: new SiteEvents(current.events.url),
+    version: ++version,
+    session,
+  };
+  listeners.forEach((fn) => fn(kit!));
+  return kit;
+}
+let sessionKeySet = false;
 
 /** The current settings (built with defaults on first use). */
 export function getKit(): Kit {
@@ -106,4 +150,6 @@ export function resetKit(): void {
   kit?.events.close();
   options = {};
   kit = null;
+  sessionKey = undefined;
+  sessionKeySet = false;
 }

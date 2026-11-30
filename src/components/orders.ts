@@ -99,6 +99,15 @@ export class PredyxOrders extends KitElement {
     if (this.soon) clearTimeout(this.soon);
   }
 
+  protected override onSessionReset(): void {
+    if (this.soon) clearTimeout(this.soon);
+    this.seq++;
+    this.confirming = null;
+    this.cancelling = null;
+    this.announcement = null;
+    this.data = { state: 'idle' };
+  }
+
   protected override onKitChanged(): void {
     super.onKitChanged();
     void this.load();

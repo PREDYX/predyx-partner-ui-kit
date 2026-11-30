@@ -37,4 +37,4 @@ export {
 } from './components.js';
 export { useLivePrices, useOutcomePrice, useFeedMode, useMarket, useMe, useBalance, usePositions, useFormat, type Resource, type Format } from './hooks.js';
 export { createComponent, type CommonProps, type ElementSpec } from './create-component.js';
-export { loadKit } from './kit.js';
+export { loadKit, resetSession } from './kit.js';

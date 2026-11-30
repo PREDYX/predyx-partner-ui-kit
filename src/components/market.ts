@@ -1,5 +1,5 @@
 import { css, html, nothing, type PropertyValues } from 'lit';
-import { liveStats, liveStatus } from '../core/market-state.js';
+import { isResolved, isSettled, isVoided, liveStats, liveStatus } from '../core/market-state.js';
 import { KitError } from '../core/api.js';
 import type { StringKey } from '../core/i18n.js';
 import { orderEventMarket } from '../core/follow-up.js';
@@ -25,7 +25,7 @@ export interface OutcomeSelectDetail {
  * book and (unless `no-trade`) the trade panel next to it.
  *
  * Attributes: `market-id` (required), `outcome-id` (selected outcome), `period` (15m | 1d | 1w |
- * 1m | all, default 1d), `no-trade`, `no-book`.
+ * 1m | all, default 1d; a resolved or voided market opens on all), `no-trade`, `no-book`.
  * Events: `predyx-outcome-select` { marketId, outcomeId }, `predyx-market-loaded` { market },
  * plus everything `<predyx-trade>` sends.
  * Slots: `logo`, `aside` (below the trade panel).
@@ -251,6 +251,13 @@ export class PredyxMarket extends KitElement {
         font-weight: 700;
         font-variant-numeric: tabular-nums;
       }
+      .oc-price.void {
+        color: var(--p-muted);
+        font-weight: 500;
+      }
+      .oc.lost .oc-title {
+        color: var(--p-muted);
+      }
       .chart-head {
         display: flex;
         flex-wrap: wrap;
@@ -398,7 +405,7 @@ export class PredyxMarket extends KitElement {
     const fresh = changed.get('marketId') !== undefined || this.market.state === 'idle';
     if (changed.has('marketId') && this.isConnected && changed.get('marketId') !== this.marketId && fresh) {
       void this.load();
-    } else if (changed.has('period') && changed.get('period') !== undefined) {
+    } else if (changed.has('period') && changed.get('period') !== undefined && this.period !== this.chartPeriod) {
       void this.loadChart();
     }
     if (changed.has('outcomeId') && changed.get('outcomeId') !== undefined) void this.loadBook();
@@ -434,7 +441,7 @@ export class PredyxMarket extends KitElement {
   /** Polling (no live stream): the book and the trades follow the price cadence. */
   protected override onTick(): void {
     const id = this.marketId;
-    if (!id || this.market.state !== 'ready' || this.feedMode === 'live' || this.market.data.status === 'resolved') return;
+    if (!id || this.market.state !== 'ready' || this.feedMode === 'live' || isSettled(this.market.data)) return;
     void this.loadBook(true);
     void this.loadTrades(id, this.seq);
   }
@@ -447,7 +454,7 @@ export class PredyxMarket extends KitElement {
       const m = await this.api.market(id);
       if (id === this.marketId) {
         this.market = { state: 'ready', data: m };
-        if (m.status === 'resolved') this.prices = await this.api.prices(id).catch(() => this.prices);
+        if (isSettled(m)) this.prices = await this.api.prices(id).catch(() => this.prices);
       }
     } catch {
       // keep what is shown
@@ -477,6 +484,9 @@ export class PredyxMarket extends KitElement {
         this.outcomeId = market.outcomes[0]?.outcomeId;
       }
       this.emit('market-loaded', { market });
+      // A settled market opens on its whole history (the last day is often empty by then), unless
+      // the page or the visitor chose a period.
+      if (isSettled(market) && !this.periodChosen && !this.hasAttribute('period')) this.period = 'all';
       this.feedMode = this.kit.feed.mode;
       this.unsubscribe = this.kit.feed.subscribe(id, (p) => this.onPrices(p), {
         onTrade: (t) => (this.trades = [t, ...this.trades].slice(0, 20)),
@@ -511,6 +521,7 @@ export class PredyxMarket extends KitElement {
     if (!id) return;
     const seq = this.seq;
     this.chart = { state: 'loading' };
+    this.chartPeriod = this.period;
     try {
       const chart = await this.api.chart(id, this.period);
       if (seq === this.seq) this.chart = { state: 'ready', data: chart };
@@ -567,6 +578,25 @@ export class PredyxMarket extends KitElement {
     if (points.length > this.chart.data.points.length) {
       this.chart = { state: 'ready', data: { ...this.chart.data, points: points.slice(-MAX_LIVE_POINTS * Math.max(1, p.outcomes.length)) } };
     }
+  }
+
+  /** The period the chart shows or is loading (a period change loads it once). */
+  private chartPeriod: ChartPeriod | null = null;
+  /** The visitor picked a period: a settled market does not switch it to all. */
+  private periodChosen = false;
+
+  /**
+   * A resolved market's chart ends on the result: one last point per outcome at the resolution
+   * (the winner at 1, the others at 0), after the last trade. A voided market keeps its history.
+   */
+  private endOnResult(m: Market, series: ChartSeries[]): void {
+    if (!isResolved(m)) return;
+    const last = Math.max(0, ...series.map((s) => s.points.at(-1)?.t ?? 0));
+    if (!last) return;
+    const now = Math.floor(Date.now() / 1000);
+    const at = Math.floor(new Date(m.resolvedAt ?? m.endTime ?? '').getTime() / 1000);
+    const end = Math.max(last + 1, Number.isFinite(at) && at <= now ? at : now);
+    for (const s of series) if (s.points.length) s.points.push({ t: end, p: s.id === m.winningOutcomeId ? 1 : 0 });
   }
 
   private priceOf(outcomeId: string): number | null {
@@ -627,6 +657,12 @@ export class PredyxMarket extends KitElement {
 
   /** The bottom bar on a phone: one button per outcome (binary: Yes / No) with its price. */
   private renderDock(m: Market) {
+    // Settled: one button that opens the result (what was held, paid or refunded) in the sheet.
+    if (isSettled(m)) {
+      return html`<div class="dock" part="trade-dock">
+        <button type="button" class="btn" @click=${() => this.openSheet()}>${this.renderStatus(liveStatus(m))}</button>
+      </div>`;
+    }
     const open = liveStatus(m) === 'open';
     const sel = m.outcomes.find((o) => o.outcomeId === this.outcomeId) ?? m.outcomes[0];
     const choices =
@@ -709,13 +745,16 @@ export class PredyxMarket extends KitElement {
     return html`<fieldset class="outcomes" part="outcomes">
       <legend class="label">${this.t('market.outcomes')}</legend>
       ${m.outcomes.map((o, i) => {
-        const won = m.winningOutcomeId === o.outcomeId;
-        return html`<label class="oc">
+        const resolved = isResolved(m);
+        const won = resolved && m.winningOutcomeId === o.outcomeId;
+        // resolved: the final prices (1 and 0); voided: the last prices, greyed out
+        const shown = resolved ? (won ? 1 : 0) : this.priceOf(o.outcomeId);
+        return html`<label class="oc ${resolved && !won ? 'lost' : ''}">
           <input type="radio" name="outcome" .checked=${selected === o.outcomeId} @change=${() => this.selectOutcome(o.outcomeId)} />
           <span class="sw" style="background:${seriesColor(i)}" aria-hidden="true"></span>
-          <span class="oc-title">${o.title} ${o.frozen ? html`<span class="badge paused">${this.t('market.frozen')}</span>` : nothing}
+          <span class="oc-title">${o.title} ${o.frozen && !isSettled(m) ? html`<span class="badge paused">${this.t('market.frozen')}</span>` : nothing}
             ${won ? html`<span class="badge open">${this.t('market.winner')}</span>` : nothing}</span>
-          <span class="oc-price" aria-label="${this.price(this.priceOf(o.outcomeId))} ${this.t('market.chance')}">${m.status === 'resolved' ? this.price(won ? 1 : 0) : this.price(this.priceOf(o.outcomeId))}</span>
+          <span class="oc-price ${isVoided(m) ? 'void' : ''}" aria-label="${this.price(shown)} ${this.t('market.chance')}">${this.price(shown)}</span>
         </label>`;
       })}
     </fieldset>`;
@@ -731,6 +770,7 @@ export class PredyxMarket extends KitElement {
             points: (this.chart as { data: Chart }).data.points.filter((p) => p.outcomeId === o.outcomeId).map((p) => ({ t: p.time, p: p.close ?? p.price })).sort((a, b) => a.t - b.t),
           }))
         : [];
+    this.endOnResult(m, series);
     const summary = series
       .filter((s) => s.points.length > 1)
       .map((s) => this.t('market.chartSummary', { outcome: s.label, from: this.price(s.points[0]!.p), to: this.price(s.points.at(-1)!.p) }))
@@ -741,12 +781,12 @@ export class PredyxMarket extends KitElement {
         <div class="row">
           <h3 id="ch">${this.t('market.chart')}</h3>
           ${this.renderHeadline(m, series)}
-          ${m.status !== 'resolved' && live !== 'off'
+          ${!isSettled(m) && live !== 'off'
             ? html`<span class="live ${live}" title=${live === 'live' ? '' : this.t('common.delayed')}><span class="dot" aria-hidden="true"></span>${live === 'live' ? this.t('common.live') : this.t('common.delayed')}</span>`
             : nothing}
         </div>
         <div class="tabs" role="group" aria-label=${this.t('market.period')}>
-          ${PERIODS.map((p) => html`<button type="button" aria-pressed=${this.period === p ? 'true' : 'false'} @click=${() => (this.period = p)}>${this.t(`market.period.${p}` as StringKey)}</button>`)}
+          ${PERIODS.map((p) => html`<button type="button" aria-pressed=${this.period === p ? 'true' : 'false'} @click=${() => ((this.periodChosen = true), (this.period = p))}>${this.t(`market.period.${p}` as StringKey)}</button>`)}
         </div>
       </div>
       ${this.chart.state === 'error'
@@ -762,7 +802,7 @@ export class PredyxMarket extends KitElement {
 
   private renderBook(m: Market) {
     // A pure LMSR market has no order book (Predyx shows only its trade history there).
-    if (this.noBook || !this.hasBook || m.status === 'resolved') return nothing;
+    if (this.noBook || !this.hasBook || isSettled(m)) return nothing;
     if (this.book.state === 'ready' && this.book.data === null) return nothing;
     const title = m.outcomes.find((o) => o.outcomeId === this.outcomeId)?.title ?? m.outcomes.find((o) => o.noOutcomeId === this.outcomeId)?.title ?? '';
     return html`<section class="card" aria-labelledby="ob" part="orderbook">
@@ -777,7 +817,7 @@ export class PredyxMarket extends KitElement {
 
   /** The selected outcome's price and its change over the chart period. */
   private renderHeadline(m: Market, series: ChartSeries[]) {
-    if (m.status === 'resolved') return nothing;
+    if (isSettled(m)) return nothing;
     const id = m.outcomes.find((o) => o.outcomeId === this.outcomeId || o.noOutcomeId === this.outcomeId)?.outcomeId ?? m.outcomes[0]?.outcomeId;
     const s = series.find((x) => x.id === id);
     const now = id ? this.priceOf(id) : null;

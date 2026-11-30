@@ -49,8 +49,18 @@ export class KitElement extends LitElement {
   override connectedCallback(): void {
     super.connectedCallback();
     this.kit = getKit();
+    // Moved or re-attached after another user signed in: what it showed is dropped first.
+    if (this.sessionSeen !== null && this.sessionSeen !== this.kit.session) this.onSessionReset();
+    this.sessionSeen = this.kit.session;
     this.offKit = onKitChange((k) => {
       this.kit = k;
+      const userChanged = k.session !== this.sessionSeen;
+      this.sessionSeen = k.session;
+      if (userChanged) {
+        this.ownOrderFollowUp?.cancel();
+        this.lastOwnOrder = null;
+        this.onSessionReset();
+      }
       this.unitError = false;
       this.listenSiteEvents();
       this.listenTicks();
@@ -115,6 +125,16 @@ export class KitElement extends LitElement {
     document.removeEventListener('predyx-order-placed', this.onOwnOrderEvent);
     document.removeEventListener('predyx-order-cancelled', this.onOwnOrderEvent);
   }
+
+  /** The kit session (signed-in user) this element last showed; null before it first connected. */
+  private sessionSeen: number | null = null;
+
+  /**
+   * The signed-in user changed (resetSession()). Elements that show the user's own data drop it
+   * here, synchronously, so nothing of the previous user stays on screen; onKitChanged() runs
+   * right after and loads again.
+   */
+  protected onSessionReset(): void {}
 
   /** Settings changed (configure() called again). Default: re-read the rate and re-render. */
   protected onKitChanged(): void {

@@ -5,7 +5,11 @@
  */
 export type Sats = string;
 
-export type MarketStatus = 'pending' | 'open' | 'paused' | 'closed' | 'resolved';
+/**
+ * `voided`: every stake refunded, no winner. Older bridges send `resolved` with
+ * `winningOutcomeId: null` for it; the kit shows both as voided (see `isVoided`).
+ */
+export type MarketStatus = 'pending' | 'open' | 'paused' | 'closed' | 'resolved' | 'voided';
 
 export interface Outcome {
   outcomeId: string;
@@ -28,6 +32,8 @@ export interface Market {
   createdAt: string;
   outcomes: Outcome[];
   winningOutcomeId: string | null;
+  /** When the market was resolved or voided, once the bridge sends it (else the end time is shown). */
+  resolvedAt?: string | null;
   volumeSats: Sats;
   traderCount: number;
   fees: { buyBps: number; sellBps: number; winBps: number; limitBuyBps: number; limitSellBps: number };
@@ -224,6 +230,11 @@ export interface Transaction {
   /** For a trade: the total the user paid (cost plus fee), unsigned. Preferred over amountSats when present. */
   stakeSats?: Sats | null;
   feeSats?: Sats | null;
+  /**
+   * An order lock or release: the amount moved between the user's available and locked balance
+   * (its `amountSats`, the balance change, is 0). Unsigned.
+   */
+  lockedSats?: Sats | null;
   createdAt: string;
 }
 

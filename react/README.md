@@ -39,7 +39,15 @@ npm install @predyx/partner-ui-kit @predyx/partner-ui-kit-react socket.io-client
 | `api` | | `{ credentials, headers, fetch, timeoutMs, retries }` (e.g. a CSRF header). |
 | `unit` | sats | `{ code: 'TIDE', satsPerUnit: 10, decimals?: 0, symbol?, position? }` (whole units unless you set `decimals`); `satsPerUnit` may be a function returning your current rate. |
 | `locale`, `priceFormat`, `theme`, `strings`, `events`, `minTradeSats` | | As in the kit's [configure options](../README.md#configure). |
+| `userKey` | | The signed-in user on your site: their id, or any value that changes with the user (`null` when signed out). When it changes, the kit drops the previous user's balance, positions, orders, transactions and notifications from every element and hook, reopens the per-user event connection and loads again, without a remount. Leave it out if your site reloads the page on sign-in and sign-out. |
 | `options` | | Anything else `configure()` takes. |
+
+```tsx
+const { user } = useYourAuth();
+<PredyxProvider baseUrl="/predyx" userKey={user?.id ?? null}>{children}</PredyxProvider>
+```
+
+Outside the provider (right after your own sign-out call, say), `resetSession()` from this package does the same at once.
 
 Keep object and function props stable (module constants, `useMemo`, `useCallback`): a new `unit` object with a new rate function on every render reconfigures the kit every time.
 
@@ -79,7 +87,7 @@ All hooks return placeholders on the server and until the kit has loaded.
 | `useFormat()` | `{ money(sats, { round?, signed?, compact? }), price(p), shares(n) }` with your unit, locale and price format. Money is whole units by default and rounded in the platform's favour: `down` (default) for what the user receives or holds, `round: 'up'` for what the user pays or is charged. |
 | `usePredyx()` | `{ kit, revision }`: the configured kit (its `api`, `feed`, `unit`), null until loaded |
 
-`useMe`, `useBalance` and `usePositions` read again after the user's own orders (at once and when the fill has settled) and on live account events.
+`useMe`, `useBalance` and `usePositions` return no data from the render in which the user changes (`userKey` or `resetSession()`) until the new user's read answers; they never show the previous user's. They read again after the user's own orders (at once and when the fill has settled) and on live account events.
 
 ## Next.js (App Router)
 

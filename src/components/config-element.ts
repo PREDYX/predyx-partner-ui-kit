@@ -1,4 +1,4 @@
-import { configure } from '../core/config.js';
+import { configure, resetSession } from '../core/config.js';
 import type { StringOverrides } from '../core/i18n.js';
 import type { IoLike } from '../core/stream.js';
 import { parseTheme } from '../core/theme.js';
@@ -13,19 +13,29 @@ import { define } from './base.js';
  * Attributes: base-url, locale, unit-code, unit-rate (sats per unit), unit-decimals,
  * unit-symbol, publishable-key, stream-url, poll-ms, price-format (percent | cents), events (present
  * or "true": live account and market events from <base-url>/events; or a URL), theme, strings (JSON, same shape as
- * `configure({ strings })`). The live stream also needs `window.io` (socket.io-client's global
+ * `configure({ strings })`), user-key (the signed-in user's id or any value that changes with
+ * the user, empty when signed out: when it changes, every element drops the previous user's data
+ * and loads again, see resetSession()). The live stream also needs `window.io` (socket.io-client's global
  * build) or a `configure({ stream: { io } })` call. Renders nothing.
  */
 export class PredyxConfig extends HTMLElement {
-  static observedAttributes = ['base-url', 'locale', 'unit-code', 'unit-rate', 'unit-decimals', 'unit-symbol', 'publishable-key', 'stream-url', 'poll-ms', 'price-format', 'events', 'theme', 'strings'];
+  static observedAttributes = ['base-url', 'locale', 'unit-code', 'unit-rate', 'unit-decimals', 'unit-symbol', 'publishable-key', 'stream-url', 'poll-ms', 'price-format', 'events', 'theme', 'strings', 'user-key'];
 
   connectedCallback(): void {
     this.style.display = 'none';
     this.apply();
+    this.session();
   }
 
-  attributeChangedCallback(): void {
-    if (this.isConnected) this.apply();
+  attributeChangedCallback(name: string): void {
+    if (!this.isConnected) return;
+    // user-key: the signed-in user (any value that changes with the user, empty when signed out)
+    if (name === 'user-key') this.session();
+    else this.apply();
+  }
+
+  private session(): void {
+    if (this.hasAttribute('user-key')) resetSession(this.getAttribute('user-key') ?? '');
   }
 
   private apply(): void {
