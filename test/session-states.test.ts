@@ -139,6 +139,21 @@ describe('session reset (another user signs in)', () => {
     expect(getKit().session).toBe(s0 + 1);
   });
 
+  it('configure() for the stream or strings keeps the request layer; a new user or base URL does not', () => {
+    const { b } = site();
+    configure({ api: { fetch: b.fn }, locale: 'en', stream: { pollMs: 0 } });
+    const first = getKit().api;
+    configure({ strings: { en: { 'card.trade': 'Go' } }, stream: { pollMs: 0 } });
+    expect(getKit().api).toBe(first);
+    resetSession();
+    const second = getKit().api;
+    expect(second).not.toBe(first);
+    configure({ theme: null });
+    expect(getKit().api).toBe(second);
+    configure({ baseUrl: '/other' });
+    expect(getKit().api).not.toBe(second);
+  });
+
   it('signing out: the balance shows the sign-in state, not the last balance', async () => {
     const { who, b } = site();
     configure({ api: { fetch: b.fn }, locale: 'en', stream: { pollMs: 0 } });

@@ -66,8 +66,16 @@ function pageLocale(): string {
   return l || 'en';
 }
 
+/** The options the current request layer was made from (kept while they do not change). */
+let apiFrom: { api: KitOptions['api']; baseUrl: KitOptions['baseUrl'] } | null = null;
+
 function build(o: KitOptions, previous: Kit | null): Kit {
-  const api = o.api instanceof PredyxApi ? o.api : new PredyxApi({ ...(o.api ?? {}), baseUrl: o.baseUrl ?? (o.api as ApiOptions | undefined)?.baseUrl });
+  // Same request settings (another configure() for the stream, strings or theme): the same
+  // request layer, so reads already in flight are shared with the elements that reload now
+  // instead of being sent again.
+  const same = previous && apiFrom && apiFrom.api === o.api && apiFrom.baseUrl === o.baseUrl;
+  const api = same ? previous.api : o.api instanceof PredyxApi ? o.api : new PredyxApi({ ...(o.api ?? {}), baseUrl: o.baseUrl ?? (o.api as ApiOptions | undefined)?.baseUrl });
+  apiFrom = { api: o.api, baseUrl: o.baseUrl };
   previous?.feed.close();
   previous?.events.close();
   return {
@@ -150,6 +158,7 @@ export function resetKit(): void {
   kit?.events.close();
   options = {};
   kit = null;
+  apiFrom = null;
   sessionKey = undefined;
   sessionKeySet = false;
 }
