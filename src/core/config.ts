@@ -67,15 +67,17 @@ function pageLocale(): string {
 }
 
 /** The options the current request layer was made from (kept while they do not change). */
-let apiFrom: { api: KitOptions['api']; baseUrl: KitOptions['baseUrl'] } | null = null;
+let apiFrom: { api: KitOptions['api']; baseUrl: string } | null = null;
 
 function build(o: KitOptions, previous: Kit | null): Kit {
-  // Same request settings (another configure() for the stream, strings or theme): the same
-  // request layer, so reads already in flight are shared with the elements that reload now
-  // instead of being sent again.
-  const same = previous && apiFrom && apiFrom.api === o.api && apiFrom.baseUrl === o.baseUrl;
+  // Same request settings (another configure() for the stream, strings or theme, or the first
+  // configure() naming the default base URL after an element already read with the defaults):
+  // the same request layer, so reads already in flight are shared with the elements that reload
+  // now instead of being sent again.
+  const baseUrl = o.baseUrl ?? (o.api instanceof PredyxApi ? o.api.baseUrl : o.api?.baseUrl) ?? '/predyx';
+  const same = !!previous && !!apiFrom && apiFrom.api === o.api && apiFrom.baseUrl === baseUrl;
   const api = same ? previous.api : o.api instanceof PredyxApi ? o.api : new PredyxApi({ ...(o.api ?? {}), baseUrl: o.baseUrl ?? (o.api as ApiOptions | undefined)?.baseUrl });
-  apiFrom = { api: o.api, baseUrl: o.baseUrl };
+  apiFrom = { api: o.api, baseUrl };
   previous?.feed.close();
   previous?.events.close();
   return {
