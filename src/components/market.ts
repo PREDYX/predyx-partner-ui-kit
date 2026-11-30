@@ -1,5 +1,5 @@
 import { css, html, nothing, type PropertyValues } from 'lit';
-import { isResolved, isSettled, isVoided, liveStats, liveStatus } from '../core/market-state.js';
+import { isResolved, isSettled, isVoided, liveStats, liveStatus, settledAt } from '../core/market-state.js';
 import { KitError } from '../core/api.js';
 import type { StringKey } from '../core/i18n.js';
 import { orderEventMarket } from '../core/follow-up.js';
@@ -594,7 +594,7 @@ export class PredyxMarket extends KitElement {
     const last = Math.max(0, ...series.map((s) => s.points.at(-1)?.t ?? 0));
     if (!last) return;
     const now = Math.floor(Date.now() / 1000);
-    const at = Math.floor(new Date(m.resolvedAt ?? m.endTime ?? '').getTime() / 1000);
+    const at = Math.floor(new Date(settledAt(m) ?? '').getTime() / 1000);
     const end = Math.max(last + 1, Number.isFinite(at) && at <= now ? at : now);
     for (const s of series) if (s.points.length) s.points.push({ t: end, p: s.id === m.winningOutcomeId ? 1 : 0 });
   }
@@ -730,7 +730,11 @@ export class PredyxMarket extends KitElement {
           ${this.renderStatus(liveStatus(m))}
           <span>${this.t('market.volume')}: <span class="num">${this.money(liveStats(m, this.prices).volumeSats)}</span></span>
           <span>${this.t('market.traders')}: <span class="num">${liveStats(m, this.prices).traderCount}</span></span>
-          ${m.endTime
+          ${isSettled(m)
+            ? settledAt(m)
+              ? html`<span>${this.t('market.settledOn', { date: this.date(settledAt(m)!) })}</span>`
+              : nothing
+            : m.endTime
             ? html`<span title=${this.date(m.endTime, true)}>${new Date(m.endTime).getTime() > Date.now() ? this.t('market.endsIn', { when: this.relative(m.endTime) }) : html`${this.t('market.endTime')}: <time datetime=${m.endTime}>${this.date(m.endTime, true)}</time>`}</span>`
             : nothing}
           <span>${this.t('market.pricing')}: ${this.t(`market.pricing.${m.pricing}` as StringKey)}</span>

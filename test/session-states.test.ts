@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import '../src/index.ts';
 import { configure, getKit, resetKit, resetSession } from '../src/core/config.ts';
-import { isResolved, isSettled, isVoided, liveStatus, winPayoutSats } from '../src/core/market-state.ts';
+import { isResolved, isSettled, isVoided, liveStatus, settledAt, winPayoutSats } from '../src/core/market-state.ts';
 import type { Market } from '../src/core/types.ts';
 
 const M1 = '11111111-1111-4111-8111-111111111111';
@@ -221,6 +221,16 @@ describe('market states', () => {
     expect(isSettled({ status: 'voided' })).toBe(true);
     expect(liveStatus({ status: 'resolved', endTime: null, winningOutcomeId: null })).toBe('voided');
     expect(liveStatus({ status: 'resolved', endTime: null, winningOutcomeId: 'y' })).toBe('resolved');
+    const flagged = { status: 'closed', winningOutcomeId: null, voided: true } as Pick<Market, 'status' | 'winningOutcomeId'>;
+    expect(isVoided(flagged)).toBe(true);
+    expect(isSettled(flagged)).toBe(true);
+  });
+
+  it('the date of the result: resolvedAt, else a past end time, never a future one', () => {
+    const now = Date.parse('2026-11-30T12:00:00Z');
+    expect(settledAt({ resolvedAt: '2026-11-29T10:00:00Z', endTime: '2027-01-01T00:00:00Z' }, now)).toBe('2026-11-29T10:00:00Z');
+    expect(settledAt({ resolvedAt: null, endTime: '2026-11-01T00:00:00Z' }, now)).toBe('2026-11-01T00:00:00Z');
+    expect(settledAt({ resolvedAt: null, endTime: '2027-01-01T00:00:00Z' }, now)).toBeNull();
   });
 
   it('a winning share pays 1 sat minus the win fee (and the 1 sat payout fee)', () => {

@@ -4,10 +4,11 @@ type StatusFields = Pick<Market, 'status'> & Partial<Pick<Market, 'winningOutcom
 
 /**
  * A voided market: every stake refunded, no winner. The bridge is adding the status `voided`;
- * until then a resolved market without a winning outcome is a voided one.
+ * until then a resolved market without a winning outcome is a voided one (and a backend that
+ * marks it `voided: true` on another status, such as the partner demo's simulator, is too).
  */
 export function isVoided(m: StatusFields): boolean {
-  return m.status === 'voided' || (m.status === 'resolved' && 'winningOutcomeId' in m && !m.winningOutcomeId);
+  return m.status === 'voided' || (m as { voided?: unknown }).voided === true || (m.status === 'resolved' && 'winningOutcomeId' in m && !m.winningOutcomeId);
 }
 
 /** Resolved with a winner (not voided). */
@@ -17,7 +18,7 @@ export function isResolved(m: StatusFields): boolean {
 
 /** Settled for good: resolved with a winner, or voided. No trading and no live prices any more. */
 export function isSettled(m: Pick<Market, 'status'>): boolean {
-  return m.status === 'resolved' || m.status === 'voided';
+  return m.status === 'resolved' || m.status === 'voided' || (m as { voided?: unknown }).voided === true;
 }
 
 /** The winning outcome of a resolved market (null: not resolved, or voided). */
@@ -73,4 +74,15 @@ export function outcomeChange(row: Pick<OutcomePrice, 'change1d' | 'change1h'> |
 /** Volume and traders: live from the price stream when it carries them, else the market's figures. */
 export function liveStats(m: Pick<Market, 'volumeSats' | 'traderCount'>, p: Prices | null | undefined): { volumeSats: string; traderCount: number } {
   return { volumeSats: p?.volumeSats ?? m.volumeSats, traderCount: p?.traderCount ?? m.traderCount };
+}
+
+/**
+ * When a settled market was resolved or voided: `resolvedAt` when the bridge sends it, else its
+ * end time once that has passed (a market resolved early has a later end time, which is no date
+ * of the result). Null when unknown.
+ */
+export function settledAt(m: Partial<Pick<Market, 'resolvedAt' | 'endTime'>>, now = Date.now()): string | null {
+  if (m.resolvedAt) return m.resolvedAt;
+  const end = m.endTime ? new Date(m.endTime).getTime() : NaN;
+  return Number.isFinite(end) && end <= now ? m.endTime! : null;
 }

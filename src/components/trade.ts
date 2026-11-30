@@ -1,5 +1,5 @@
 import { css, html, nothing, type PropertyValues } from 'lit';
-import { isSettled, isVoided, liveStatus, msUntilEnd, winnerOf, winPayoutSats } from '../core/market-state.js';
+import { isSettled, isVoided, liveStatus, msUntilEnd, settledAt, winnerOf, winPayoutSats } from '../core/market-state.js';
 import { KitError, newIdempotencyKey } from '../core/api.js';
 import { isAccountEvent, marketOf, type SiteEvent } from '../core/site-events.js';
 import type { StringKey } from '../core/i18n.js';
@@ -881,7 +881,7 @@ export class PredyxTrade extends KitElement {
   private renderSettled(m: Market) {
     const voided = isVoided(m);
     const winner = winnerOf(m);
-    const when = m.resolvedAt ?? m.endTime;
+    const when = settledAt(m);
     const mine = this.positions.filter((p) => p.marketId === m.marketId && (Number(p.shares) > 0 || BigInt(p.costBasisSats || '0') > 0n));
     const refund = (p: Position): bigint => (p.costBasisSats != null ? BigInt(p.costBasisSats) : BigInt(p.boughtSats || '0') - BigInt(p.soldSats || '0'));
     let account;

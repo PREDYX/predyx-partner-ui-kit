@@ -67,6 +67,7 @@ export const en = {
   'market.chance': 'chance',
   'market.about': 'About',
   'market.endTime': 'End date',
+  'market.settledOn': 'Settled {date}',
   'market.volume': 'Volume',
   'market.traders': 'Traders',
   'market.winner': 'Winner',
