@@ -1,94 +1,264 @@
 # @predyx/partner-ui-kit
 
-Ready-made Web Components for Predyx partner sites, with the behaviour of Predyx's own web client: market lists and cards (badges, live chance and change, one-tap trading, watchlist), a market page with live chart, order book depth and trades tape, a trade panel (market, limit and stop orders; quick amounts; fee, payout and return preview; receipt), orders, portfolio, balance, categories, transactions and notifications, all updating live.
+Ready-made Web Components (custom elements) for Predyx partner sites: market lists and cards, a market page with a live chart, order book and trades, a trade panel, open orders, portfolio, balance, categories, transactions and notifications. They work in any page or framework; React has its own package, [`@predyx/partner-ui-kit-react`](react/README.md).
 
-```html
-<predyx-markets></predyx-markets>                 <!-- grid, strip, table or carousel; sorts and filters -->
-<predyx-market-card market-id="…" variant="quick" quick-trade></predyx-market-card>
-<predyx-market market-id="…"></predyx-market>     <!-- chart, order book, trades, trade panel -->
-<predyx-trade market-id="…"></predyx-trade>
-<predyx-orders market-id="…"></predyx-orders>
-<predyx-portfolio></predyx-portfolio>
-<predyx-portfolio-summary></predyx-portfolio-summary>
-<predyx-balance></predyx-balance>
-<predyx-categories layout="chips"></predyx-categories>
-<predyx-transactions></predyx-transactions>
-<predyx-notifications></predyx-notifications>
+- **Data and trades** go only to **your own server**, where you mount the SDK handler. The browser never holds an API key and never says which user it acts for: your session does.
+- **Live public prices** come from Predyx's price stream with a **publishable key**. Without it, or when the stream cannot be reached, the kit polls prices from your server.
+
+Contents: [Install](#install) · [Your server](#what-your-server-mounts) · [Configure](#configure) · [Publishable key and stream](#publishable-key-and-price-stream) · [Elements](#elements) · [Theming](#theming) · [Example: live price on a page](#example-a-live-price-on-a-page) · [Amounts and rounding](#amounts-shares-and-rounding) · [Development](#development)
+
+## Install
+
+```sh
+npm install @predyx/partner-ui-kit socket.io-client
 ```
 
-**Component book:** `docs/book/index.html` shows every component in each variant and state (loading, empty, error, signed out, disabled), in the light and dark theme, with its markup and the theming tokens. Open it straight from disk; it runs the real components on sample data. Rebuild it with `npm run book` (also writes `dist/book/index.html`).
+`socket.io-client` (`^4.7`) is optional: it is only needed for live prices. Lit is bundled as a dependency.
 
-## How it connects
+```js
+import '@predyx/partner-ui-kit'; // registers every <predyx-*> element
+```
 
-- **Data and trades** go only to **your own backend**. Mount the SDK handler there (default path `/predyx`):
+Without a bundler, use the all-in-one build in a module script: `@predyx/partner-ui-kit/bundle` (file `dist/predyx-ui-kit.bundle.js`).
 
-  ```js
-  app.use('/predyx', expressHandler({ client: predyx, getUserId: (req) => req.session.userId }));
-  ```
+`@predyx/partner-ui-kit/core` exports `configure()`, the request layer, the price feed, formatting and the types **without** registering any element (for code that configures the kit before the elements load, or uses only the data layer).
 
-  The kit sends your site's session cookie (`credentials: 'same-origin'` by default) and never holds an API key or a user id. Your `getUserId` decides who the user is.
+## What your server mounts
 
-- **Live prices, trades and order book changes** come from Predyx's public stream at **`https://stream.predyx.com`** (socket.io, websocket only). You only need a publishable key (`pub_…` from the partner panel). It is not secret and carries public market data only. If you leave out the key or the socket is down, the kit polls prices from your backend.
+The kit calls one route prefix on your own origin, by default `/predyx`. Mount the SDK handler there (server side, with your API key):
 
-- **Live account and market events** (the user's balance moves, fills and payouts; market resolved, voided, paused) come from your backend: `configure({ events: true })` opens `GET <baseUrl>/events` (server-sent events, event `predyx`, data `{ type, occurredAt, data }`). Relay the SDK's partner event stream there (`openEventStream`, or the feed / webhooks), sending each browser only its own user's events plus `market.*` events. Without it, components refresh after their own actions and on timers.
+```js
+import express from 'express';
+import { PredyxClient, expressHandler } from '@predyx/partner-sdk';
 
-- **Routes your backend adds** (the SDK handler does not have them yet): `GET <baseUrl>/me/transactions` (`client.users.transactions`) for `<predyx-transactions>`, `GET <baseUrl>/markets/:id/trades` (`client.markets.trades`) for the trades history on the market page, and `GET <baseUrl>/events` above. Without them those parts say they are not available, or fill from the live stream only.
+const predyx = new PredyxClient({ keyId: process.env.PREDYX_KEY_ID, privateKey: process.env.PREDYX_PRIVATE_KEY });
+const app = express();
 
-## Setup
+app.use('/predyx', expressHandler({ client: predyx, getUserId: (req) => req.session?.userId ?? null }));
+// or: app.use('/predyx', predyx.handler({ getUserId: (req) => req.session?.userId ?? null }));
+```
+
+`getUserId` returns the signed-in user's id on your site (the `externalUserId`), or null. The kit sends your session cookie (`credentials: 'same-origin'`); a 401 answer means "not signed in" and the elements show a sign-in state and fire `predyx-auth-required`. For other frameworks, `createHandler` takes a framework-neutral `{ method, path, query, body, headers, raw }` request.
+
+Routes the handler serves (all under the mount path):
+
+| Route | Used by |
+|---|---|
+| `GET /markets?status=&sort=&category=&type=&pricing=&q=&limit=&cursor=` | lists |
+| `GET /markets/:id` | market page, cards, trade panel |
+| `GET /markets/:id/prices`, `GET /prices?marketIds=a,b,c` (up to 50) | prices when not live |
+| `GET /markets/:id/chart?period=15m\|1d\|1w\|1m\|1y\|all` | charts, spark cards |
+| `GET /markets/:id/orderbook?outcomeId=` | order book (CLOB markets) |
+| `GET /markets/:id/trades?limit=` | recent trades on the market page |
+| `GET /markets/:id/quote?outcomeId=&side=buy\|sell&amountSats=` (or `shares=` for a sell) | every trade estimate |
+| `GET /categories` | category chips and tiles |
+| `GET /me`, `GET /me/positions`, `GET /me/orders[?marketId=]`, `GET /me/transactions` | account elements |
+| `POST /trades`, `POST /orders`, `DELETE /orders/:id` | trade panel, cancel buttons (`allowTrading: false` turns them off) |
+
+Optional: **`GET /events`** (server-sent events, event name `predyx`, data `{ type, occurredAt, data }`) for live account events: balance changes, fills, payouts, market resolved or paused. The SDK handler does not serve it: relay the SDK's partner event stream (`openEventStream`, or the feed or webhooks) and send each browser only its own user's events plus `market.*` events. Turn it on with `configure({ events: true })`. Without it the elements refresh after the user's own orders and on the polling cadence.
+
+## Configure
+
+Call `configure()` once at start-up (calling it again updates every element on the page):
 
 ```js
 import { io } from 'socket.io-client';
 import { configure } from '@predyx/partner-ui-kit';
 
 configure({
-  baseUrl: '/predyx', // where you mounted the handler
-  locale: 'en-GB', // number and date formats; strings are English unless you add your own
-  unit: { code: 'USD', decimals: 2, symbol: '$', satsPerUnit: async () => myRate() },
-  stream: { publishableKey: 'pub_…', io }, // url defaults to https://stream.predyx.com
+  baseUrl: '/predyx',
+  locale: 'en-GB',
+  unit: { code: 'TIDE', satsPerUnit: 10 },
+  priceFormat: 'percent',
+  stream: { publishableKey: 'pub_0123456789abcdef01234567', io },
+  events: true,
 });
 ```
 
-Or, without JavaScript: `<predyx-config base-url="/predyx" publishable-key="pub_…">` plus socket.io-client's global build for `window.io`.
-
-| Stream option | Default | Notes |
+| Option | Default | Meaning |
 |---|---|---|
-| `publishableKey` | none | `pub_` + 24 hex. Without it the kit polls. |
-| `io` | none | socket.io-client's `io` (optional peer dependency, `^4.7`). |
-| `url` | `https://stream.predyx.com` | Change it only for a local stand-in (tests, the demo). |
-| `pollMs` | `10000` | Polling interval when not live; `0` turns polling off. |
+| `baseUrl` | `/predyx` | Where you mounted the handler (absolute or relative URL). |
+| `api` | | `{ fetch, credentials, headers, timeoutMs, retries }`. `credentials: 'include'` when the handler is on another origin with CORS; `headers` (object or function) for a CSRF token. |
+| `stream.publishableKey` | none | `pub_` + 24 hex, from the partner panel. Without it prices are polled. |
+| `stream.io` | none | socket.io-client's `io`. Without it prices are polled. |
+| `stream.url` | `https://stream.predyx.com` | The price stream origin. Change it only for a local stand-in. |
+| `stream.pollMs` | `10000` | Price polling interval when not live; also the refresh cadence of order books, recent trades and open orders. `0` turns polling off. |
+| `stream.maxFailures` | `4` | Failed connection attempts in a row before the kit stops trying the stream and keeps polling. |
+| `stream.cacheMs` | `5000` | How long a bulk-read price is reused. |
+| `unit` | sats | How money is shown. `{ code, satsPerUnit, decimals, symbol, position }`. `satsPerUnit` is a fixed decimal or a function returning your current rate. `decimals` defaults to 0 (whole units). |
+| `locale` | `<html lang>` or `en` | Number and date formats. |
+| `priceFormat` | `percent` | `percent` ("62%") or `cents` ("62¢"). |
+| `theme` | light | `'light' \| 'dark' \| 'auto'` or a theme object (see Theming). |
+| `strings` | English | Your wording or another language: `{ en: { 'trade.buy': 'Back' } }`. |
+| `minTradeSats` | `100` | Smallest market buy. |
+| `events` | off | `true` for `GET <baseUrl>/events`, or `{ url }`. |
 
-## Prices and theme
+Without JavaScript, `<predyx-config>` takes the same settings as attributes: `base-url`, `locale`, `unit-code`, `unit-rate`, `unit-decimals`, `unit-symbol`, `publishable-key`, `stream-url`, `poll-ms`, `price-format`, `events`, `theme`, `strings` (JSON). For live prices it then needs socket.io-client's global build on `window.io`.
 
-`priceFormat: 'cents'` shows prices as the price of a share (`62¢`) instead of a chance (`62%`, the default); `<predyx-config price-format="cents">` does the same.
+## Publishable key and price stream
 
-Every component reads CSS custom properties, so a site can theme the kit with plain CSS on any ancestor (or a `theme` object, which sets the same properties):
+The publishable key (`pub_…`) identifies your partner account to Predyx's **public, read-only** price stream. It is not a secret: it carries public market data only (prices, public trades, order-book change signals), never anything about your users, and works only on the site origins you registered for it in the partner panel.
+
+With a key and `io`, the browser connects to **`https://stream.predyx.com`** (socket.io, namespace `/partner`, path `/v1/stream/`, websocket only) and follows all of your markets on one subscription; the market page also joins the market's own room for trades and order-book signals. Everything else (lists, account data, trades) still goes to your server.
+
+When the stream cannot be reached (no key, no `io`, a blocked network, a key that is refused), the kit polls prices from your server in bulk every `pollMs`, refreshes order books and recent trades on the same cadence, and after `maxFailures` failed attempts (2 s, 4 s, 8 s … apart) stops trying and writes **one** warning to the console. A refused key stops at once. `getKit().feed.reconnect()` tries again.
+
+Set `stream.url` only for a local stand-in during development, for example `url: 'http://localhost:8081'` (local development only).
+
+## Elements
+
+Every element takes `locale`, `base-url` (its own handler route) and `theme` (`light`, `dark`, `auto` or JSON; property: a theme object). Attributes are kebab-case; the matching JavaScript properties are camelCase. Events are `CustomEvent`s named `predyx-*` that bubble and cross shadow roots, so you can listen on `document`.
+
+### `<predyx-markets>`: market list
+
+| Attribute | Property | Values, default |
+|---|---|---|
+| `status` | `status` | `open` (default), `resolved`, `all` |
+| `sort` | `sort` | `trending` (default), `newest`, `ending`, `volume` |
+| `layout` | `layout` | `grid` (cards in columns, default), `list` (one market per line), `table`, `strip` (one scrolling row), `carousel` |
+| `columns` | `columns` | grid: cards per row on a wide screen, 1-6 (default 3; or CSS `--predyx-columns`) |
+| `card` | `card` | card variant: `default`, `quick`, `spark`, `featured`, `row` (list uses `row`) |
+| `categories` | `topCategories` | comma-separated slugs for the category chips, in that order; default: the categories with the most open markets |
+| `category-limit` | `categoryLimit` | chips shown before the rest go into a "More" menu (default 6) |
+| `category`, `type`, `q` | `category`, `type`, `query` | filters (category slug; `binary` / `multiple`; search text) |
+| `ends-within`, `min-volume`, `watchlist`, `exclude` | same in camelCase | more filters (days; sats; watched only; a market id to leave out) |
+| `limit`, `max`, `infinite` | same | page size (50), show at most N, load more on scroll |
+| `href`, `more-href`, `heading` | `href`, `moreHref`, `heading` | link template such as `/markets/{id}` (without it cards are buttons), a "See all" link, the title |
+| `no-search`, `no-filters`, `no-header`, `no-layout-switch`, `hide-empty`, `quick-trade`, `autoplay` | camelCase | hide parts; render nothing when empty; trade in a dialog from the card; carousel ms per slide |
+
+Events: `predyx-market-select` `{ marketId, market }` (cancelable: `preventDefault()` stops the link), `predyx-error` `{ source, error }`. Every card shows the price change (last day, else last hour). Slots: `logo`, `actions`.
+
+### `<predyx-market-card>`: one market
+
+Attributes: `market-id`, `variant` (`default`, `quick`, `spark`, `featured`, `row`), `href`, `outcome-href` (`{id}`, `{outcome}`), `quick-trade`, `max-outcomes`, `no-watch`, `no-change`. Properties: `market`, `prices` (skip the fetches when you have them). Events: `predyx-market-select`, `predyx-outcome-select` `{ marketId, outcomeId }` (both cancelable), plus the trade panel's events from the quick-trade dialog.
+
+### `<predyx-market>`: market page
+
+Attributes: `market-id` (required), `outcome-id`, `period` (`15m`, `1d` default, `1w`, `1m`, `1y`, `all`), `no-trade`, `no-book`. Shows outcomes with live prices, the chart, the order book (CLOB markets), recent trades, the description and fees, and the trade panel (a bottom bar and sheet on phones). Events: `predyx-outcome-select`, `predyx-market-loaded` `{ market }`, `predyx-book-select` `{ marketId, outcomeId, price, side }` (cancelable), plus the trade panel's events. Slots: `logo`, `aside`.
+
+### `<predyx-trade>`: trade panel
+
+Attributes: `market-id`, `outcome-id`, `side` (`buy`, `sell`), `kind` (`market`, `limit`, `stopLimit`, `stopMarket`). Properties: `market`, `livePrices`; method `prefill({ side, price })`. Users always enter **amounts in your unit**, never shares. Every market-order estimate comes from your server's quote route (order-book depth, the curve and fees): "You pay", "You get N shares", average price, price impact, fee, payout if it wins. Limit and stop orders are offered on CLOB markets only; LMSR markets show no order-type selector. Events: `predyx-order-placed` `{ marketId, outcomeId, kind, side, request, result }`, `predyx-order-error` `{ error, code }`, `predyx-auth-required`, `predyx-outcome-change` `{ outcomeId }`.
+
+### Account and other elements
+
+| Element | Attributes | Events |
+|---|---|---|
+| `<predyx-orders>` | `market-id`, `heading`, `no-header`, `max` | `predyx-order-cancelled` `{ orderId, marketId, refundSats }` |
+| `<predyx-portfolio>` | `tab` (`positions`, `orders`), `filter` (`open`, `resolved`, `all`), `market-href`, `max-order-markets` | `predyx-market-select`, `predyx-order-cancelled`, `predyx-auth-required` |
+| `<predyx-portfolio-summary>` | `href`, `market-href`, `sign-in-href`, `max` | |
+| `<predyx-balance>` | `href`, `sign-in-href`, `refresh-ms`, `label` | |
+| `<predyx-categories>` | `layout` (`tiles`, `chips`), `href` (`{category}`), `all-href`, `current`, `max`, `heading`, `no-header` | `predyx-category-select` `{ category }` (cancelable) |
+| `<predyx-transactions>` | `limit`, `market-href`, `heading`, `no-header` | |
+| `<predyx-notifications>` | `max`, `duration` (ms, 0 = until closed), `market-href`, `position` (`bottom-right`, `bottom-left`, `top-right`, `top-left`) | |
+| `<predyx-chart>` | `label`, `empty-text`, `price-format`; property `series` | |
+| `<predyx-config>` | see Configure | |
+
+After the user's own order or cancel, every element that shows affected data (balance, positions, open orders, the order book, recent trades, volume and traders) reads it again at once and once more when the fill has settled, with or without the live stream.
+
+## Theming
+
+Elements read CSS custom properties, which inherit into their shadow roots, so plain CSS on any ancestor themes them:
 
 ```css
 :root {
-  --predyx-color-primary: #0ec06e; --predyx-color-on-primary: #06130c;
-  --predyx-color-bg: #0d0e12; --predyx-color-surface: #14161c; --predyx-color-surface-alt: #1b1d24;
-  --predyx-color-text: #e8eaed; --predyx-color-muted: #8a8f98; --predyx-color-border: #24262e;
-  --predyx-color-positive: #0ec06e; --predyx-color-negative: #f04452;
-  --predyx-chart-1: #4c8dff; /* … up to --predyx-chart-8 */
-  --predyx-radius: 8px; --predyx-font-family: Helvetica, Arial, sans-serif;
-  --predyx-font-mono: 'IBM Plex Mono', monospace; /* numbers: prices, amounts, shares */
+  --predyx-color-primary: #0ec06e;  --predyx-color-on-primary: #06130c;
+  --predyx-color-bg: #0d0e12;       --predyx-color-surface: #14161c;  --predyx-color-surface-alt: #1b1d24;
+  --predyx-color-text: #e8eaed;     --predyx-color-muted: #8a8f98;    --predyx-color-border: #24262e;
+  --predyx-color-positive: #0ec06e; --predyx-color-negative: #f04452; --predyx-color-warning: #f5a524;
+  --predyx-color-focus: #4c8dff;
+  --predyx-chart-1: #4c8dff;        /* … up to --predyx-chart-8, one per outcome */
+  --predyx-radius: 8px;  --predyx-space: 8px;  --predyx-font-size: 15px;
+  --predyx-font-family: Inter, system-ui, sans-serif;
+  --predyx-font-mono: 'IBM Plex Mono', monospace; /* numbers */
 }
+predyx-markets { --predyx-columns: 4; }
 ```
 
-Every component also takes `base-url` (its own backend route instead of the kit-wide one), `locale` and `theme`.
+`theme="dark"` (or `configure({ theme: 'dark' })`) picks the built-in dark palette; a theme object sets the same properties: `{ mode, primary, onPrimary, background, surface, surfaceAlt, text, muted, border, positive, negative, warning, focus, chart: [...], radius, fontFamily, fontMono, fontSize, space }`.
 
-The watchlist (bookmark on cards, `<predyx-markets watchlist>`) is kept in the browser (`localStorage`): the partner API has no server-side watchlist.
+For changes the variables do not cover, style the exposed parts with `::part()`:
 
-Strings are English. To show another language, pass your own strings: `configure({ locale: 'de', strings: { de: { 'trade.buy': '…' } } })` (keys as in `en`).
+```css
+predyx-trade::part(submit) { text-transform: uppercase; }
+predyx-markets::part(market-card) { box-shadow: 0 1px 2px rgb(0 0 0 / 0.2); }
+predyx-market::part(title) { font-size: 2rem; }
+```
 
-Amounts on the wire are whole sats as strings. `unit` controls what users see (sats, your coin, a currency); conversion uses the SDK's `DisplayUnit` rules (always rounded down).
+| Element | Parts |
+|---|---|
+| `predyx-markets` | `root`, `search`, `filters`, `categories`, `more-categories`, `list`, `market`, `market-card`, `market-title`, `table`, `carousel`, `see-all`, `empty` |
+| `predyx-market-card` | `card`, `title`, `chance`, `change`, `outcomes`, `outcome`, `badge`, `watch`, `spark`, `ended`, `trade`, `dialog` |
+| `predyx-market` | `root`, `title`, `outcomes`, `chart`, `headline`, `orderbook`, `trades`, `about`, `trade`, `trade-dock`, `trade-sheet` |
+| `predyx-trade` | `root`, `quick`, `submit`, `receipt` |
+| `predyx-portfolio` | `root`, `balance`, `positions`, `orders`, `filters`, `empty`, `signed-out` |
+| `predyx-portfolio-summary` | `card`, `total`, `positions`, `view-all`, `sign-in` |
+| `predyx-balance` | `pill`, `amount`, `delta`, `sign-in` |
+| `predyx-orders`, `predyx-transactions` | `root`, `orders` / `transactions`, `filters`, `empty`, `signed-out`, `unavailable` |
+| `predyx-categories` | `list`, `tile`, `empty` |
+| `predyx-notifications` | `list`, `toast` |
+
+## Example: a live price on a page
+
+A complete page that shows one market's live chance, updating from the stream (or by polling). The server part is the Express route above; this is the page:
+
+```html
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Will it rain tomorrow?</title>
+    <style>
+      body { font-family: system-ui; max-width: 720px; margin: 40px auto; padding: 0 16px; }
+      :root { --predyx-color-primary: #2563eb; --predyx-radius: 10px; }
+      #chance { font-size: 3rem; font-weight: 700; }
+    </style>
+  </head>
+  <body>
+    <h1>Will it rain tomorrow?</h1>
+    <p>Chance of rain: <span id="chance">…</span> <small id="mode"></small></p>
+
+    <!-- the ready-made card, live as well -->
+    <predyx-market-card market-id="11111111-1111-4111-8111-111111111111" variant="spark" href="/markets/{id}"></predyx-market-card>
+
+    <script type="module">
+      import { io } from 'socket.io-client';
+      import { configure, getKit, formatPrice } from '@predyx/partner-ui-kit';
+
+      const MARKET = '11111111-1111-4111-8111-111111111111';
+      configure({
+        baseUrl: '/predyx', // where the SDK handler is mounted on this site
+        stream: { publishableKey: 'pub_0123456789abcdef01234567', io }, // https://stream.predyx.com
+      });
+
+      const kit = getKit();
+      // live (stream) or polled prices, whichever is available
+      kit.feed.subscribe(MARKET, (prices) => {
+        const yes = prices.outcomes[0]?.price ?? null;
+        document.getElementById('chance').textContent = formatPrice(yes, 'en');
+      });
+      kit.feed.onMode((mode) => (document.getElementById('mode').textContent = mode === 'live' ? 'live' : 'updates every few seconds'));
+    </script>
+  </body>
+</html>
+```
+
+## Amounts, shares and rounding
+
+- Amounts on the wire are whole sats as strings. `unit` controls what users see; conversion uses the SDK's `DisplayUnit` rules.
+- Money is shown in whole units by default (`decimals: 0`) and rounded **down**, in the platform's favour. What the user paid is shown exactly (a stake of 1,995 sats at 10 sats per unit is "199.5"). For trades and fills the kit shows the stake the user paid (`stakeSats`: cost plus fee) when the server sends it, else `amountSats`.
+- Shares are always whole and rounded down, as Predyx fills them: a quote of 2,892.24 shares shows "2,892". Proceeds of a sale are rounded down too.
+- Prices are probabilities (0..1), shown as a chance or in cents.
+
+The watchlist (bookmark on cards) is kept in the browser (`localStorage`): the partner API has no server-side watchlist.
 
 ## Development
 
 ```sh
-npm test          # vitest (core + one component smoke test)
+npm test            # vitest
 npm run typecheck
-npm run build     # dist/predyx-ui-kit.js (Lit external) + dist/predyx-ui-kit.bundle.js (all-in-one)
-npm run book      # component book: dist/book/index.html and docs/book/index.html
-npm run dev       # demo page with a fake backend and a local stream; no Predyx servers, no real money
+npm run build       # dist/predyx-ui-kit.js + dist/core.js (Lit external), dist/predyx-ui-kit.bundle.js (all-in-one), dist/types
+npm run book        # component book: docs/book/index.html (opens from disk)
+npm run dev         # demo page with a fake backend and a local stream; no Predyx servers, no real money
+cd react && npm install && npm test && npm run build   # the React package (build the kit first)
 ```
