@@ -486,12 +486,14 @@ export class PredyxPortfolio extends KitElement {
           const m = d.markets.get(p.marketId);
           const shares = Number(p.shares);
           const price = this.priceFor(d, p.marketId, p.outcomeId);
-          const value = this.valueOf(d, p);
+          const over = settled(p);
+          // resolved: what the shares were paid (1 sat each minus the win fee and the 1 sat payout fee)
+          const paidOut = over && m && isResolved(m) ? (this.won(m, p) ? this.winPayout(m, shares) : 0n) : null;
+          const value = paidOut ?? this.valueOf(d, p);
           const cost = p.costBasisSats ? BigInt(p.costBasisSats) : null;
           // Average price: from the cost basis when given (1 share pays 1 sat), else the field.
           const avg = cost !== null && shares > 0 ? Number(cost) / shares : typeof p.averagePrice === 'number' && p.averagePrice <= 1 ? p.averagePrice : null;
-          const over = settled(p);
-          const pnl = m && isVoided(m) ? null : p.pnlSats != null ? BigInt(p.pnlSats) : cost !== null && price !== null ? value - cost : null;
+          const pnl = m && isVoided(m) ? null : paidOut !== null && cost !== null ? paidOut - cost : p.pnlSats != null ? BigInt(p.pnlSats) : cost !== null && price !== null ? value - cost : null;
           return html`<tr>
             <td class="first">${this.marketLink(m, p.marketId)} ${m && isVoided(m) ? html`<span class="badge voided">${this.t('portfolio.voided')}</span>` : over ? html`<span class="badge resolved">${this.t('portfolio.resolved')}</span>` : nothing}</td>
             <td data-label=${this.t('portfolio.outcome')}>${this.outcomeTitle(m, p.outcomeId)}</td>
