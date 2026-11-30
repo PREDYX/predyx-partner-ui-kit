@@ -245,6 +245,10 @@ export const en = {
 
   'card.chance': '{outcome} chance',
   'card.changeDay': 'Change over the last day',
+  'card.changeHour': 'Change over the last hour',
+  'markets.layout.list': 'List',
+  'markets.moreCategories': 'More',
+  'markets.col.change': 'Change',
   'card.badge.new': 'New',
   'card.badge.hoursLeft': '{h}h {m}m left',
   'card.badge.minutesLeft': '{m}m left',

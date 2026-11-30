@@ -164,6 +164,70 @@ describe('order types by market', () => {
   });
 });
 
+describe('<predyx-markets> for a real site', () => {
+  const ids = Array.from({ length: 4 }, (_, i) => `00000000-0000-4000-8000-00000000000${i}`);
+  const cats = ['sports', 'football', 'premier-league', 'crypto', 'bitcoin', 'politics', 'elections', 'weather', 'rain'];
+  const list = ids.map((id, i) => market(id, `Market ${i}`, { categories: [cats[i]!] }));
+  const multi = market(ids[3]!, 'Who wins?', { type: 'multiple', outcomes: [{ outcomeId: 'a', title: 'Alpha', imageUrl: null, frozen: false }, { outcomeId: 'b', title: 'Beta', imageUrl: null, frozen: false }] });
+  const route = (p: string, url: string) => {
+    if (p === '/markets') return { markets: [...list.slice(0, 3), multi], nextCursor: null };
+    if (p === '/categories') return { categories: cats.map((slug, i) => ({ slug, marketCount: 20 - i, openMarketCount: 20 - i })) };
+    if (p === '/prices') {
+      const want = (new URL(url, 'http://x').searchParams.get('marketIds') ?? '').split(',');
+      return {
+        prices: want.map((id) =>
+          id === ids[3]
+            ? { marketId: id, outcomes: [{ outcomeId: 'a', price: 0.7, change1d: -0.05 }, { outcomeId: 'b', price: 0.3, change1d: 0.05 }], updatedAt: null }
+            : { marketId: id, outcomes: [{ outcomeId: 'y', price: 0.62, change1d: null, change1h: 3.1 }, { outcomeId: 'n', price: 0.38 }], updatedAt: null },
+        ),
+      };
+    }
+    return undefined;
+  };
+
+  it('category chips: the top ones, the rest in a More menu; a partner can pick its own', async () => {
+    configure({ api: { fetch: backend(route) }, locale: 'en', stream: { pollMs: 0 } });
+    const el = await mount('predyx-markets', { 'category-limit': '4' });
+    const chips = () => [...el.shadowRoot!.querySelectorAll('[part="categories"] button.chip')].map((b) => b.textContent!.trim());
+    expect(chips()).toEqual(['All', 'Sports', 'Football', 'Premier-league', 'Crypto']);
+    const more = el.shadowRoot!.querySelector<HTMLSelectElement>('[part="more-categories"]')!;
+    expect([...more.options].map((o) => o.value)).toEqual(['', 'bitcoin', 'politics', 'elections', 'weather', 'rain']);
+    more.value = 'weather';
+    more.dispatchEvent(new Event('change'));
+    await settle(el);
+    expect(el.category).toBe('weather');
+    el.setAttribute('categories', 'sports, crypto, politics');
+    await settle(el);
+    expect(chips()).toEqual(['All', 'Sports', 'Crypto', 'Politics']);
+  });
+
+  it('shows the price change on cards, rows and the table (percent-point values tolerated)', async () => {
+    configure({ api: { fetch: backend(route) }, locale: 'en', stream: { pollMs: 0 } });
+    const el = await mount('predyx-markets', { 'no-filters': '' });
+    await settle(el);
+    const text = deepText(el);
+    expect(text).toContain('▲ 3%'); // change1h 3.1 read as 3.1 points
+    expect(text).toContain('▼ 5%'); // multi-outcome rows
+    el.layout = 'list';
+    await settle(el);
+    const cards = [...el.shadowRoot!.querySelectorAll('predyx-market-card')];
+    expect(cards.every((c) => c.getAttribute('variant') === 'row')).toBe(true);
+    await settle(cards[0]!);
+    expect(deepText(el)).toContain('▲ 3%');
+    el.layout = 'table';
+    await settle(el);
+    expect([...el.shadowRoot!.querySelectorAll('th')].map((t) => t.textContent!.trim())).toContain('Change');
+    expect(deepText(el.shadowRoot!.querySelector('table')!)).toContain('▲ 3%');
+  });
+
+  it('grid columns and a hidden layout switch', async () => {
+    configure({ api: { fetch: backend(route) }, locale: 'en', stream: { pollMs: 0 } });
+    const el = await mount('predyx-markets', { columns: '4', 'no-layout-switch': '' });
+    expect(el.shadowRoot!.querySelector('ul[part="list"]')!.getAttribute('style')).toContain('--predyx-columns:4');
+    expect(el.shadowRoot!.querySelector(`[aria-label="Layout"]`)).toBeNull();
+  });
+});
+
 describe('<predyx-market> without a live stream', () => {
   const clob = market(M1, 'Q', { pricing: 'clob' });
   const book = { marketId: M1, outcomeId: 'y', bids: [{ price: 0.4, shares: 10 }], asks: [{ price: 0.6, shares: 5 }], sequence: 1 };
