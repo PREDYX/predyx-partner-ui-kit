@@ -1,0 +1,16 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "declaration": true,
+    "emitDeclarationOnly": true,
+    "outDir": "dist",
+    "rootDir": "src",
+    "types": [],
+    "paths": {
+      "@predyx/partner-ui-kit": ["../dist/types/index.d.ts"],
+      "@predyx/partner-ui-kit/core": ["../dist/types/core.d.ts"]
+    }
+  },
+  "include": ["src"]
+}
