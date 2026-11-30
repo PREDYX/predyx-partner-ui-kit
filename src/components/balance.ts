@@ -115,22 +115,27 @@ export class PredyxBalance extends KitElement {
 
   override connectedCallback(): void {
     super.connectedCallback();
-    document.addEventListener('predyx-order-placed', this.onOrder);
-    document.addEventListener('predyx-order-cancelled', this.onOrder);
     if (this.refreshMs > 0) this.timer = setInterval(() => typeof document !== 'undefined' && !document.hidden && void this.load(), this.refreshMs);
     void this.load();
   }
 
   override disconnectedCallback(): void {
     super.disconnectedCallback();
-    document.removeEventListener('predyx-order-placed', this.onOrder);
-    document.removeEventListener('predyx-order-cancelled', this.onOrder);
     if (this.timer) clearInterval(this.timer);
     if (this.soon) clearTimeout(this.soon);
   }
 
   protected override onKitChanged(): void {
     super.onKitChanged();
+    void this.load();
+  }
+
+  protected override get wantsOwnOrders(): boolean {
+    return true;
+  }
+
+  /** The user's own order or cancel anywhere on the page (refreshed soon and once it settled). */
+  protected override onOwnOrder(): void {
     void this.load();
   }
 

@@ -137,21 +137,26 @@ export class PredyxPortfolioSummary extends KitElement {
 
   override connectedCallback(): void {
     super.connectedCallback();
-    document.addEventListener('predyx-order-placed', this.onOrder);
-    document.addEventListener('predyx-order-cancelled', this.onOrder);
     void this.load();
   }
 
   override disconnectedCallback(): void {
     super.disconnectedCallback();
-    document.removeEventListener('predyx-order-placed', this.onOrder);
-    document.removeEventListener('predyx-order-cancelled', this.onOrder);
     if (this.timer) clearTimeout(this.timer);
   }
 
   protected override onKitChanged(): void {
     super.onKitChanged();
     void this.load();
+  }
+
+  protected override get wantsOwnOrders(): boolean {
+    return true;
+  }
+
+  /** The user's own order or cancel anywhere on the page (refreshed soon and once it settled). */
+  protected override onOwnOrder(): void {
+    void this.load(true);
   }
 
   protected override get wantsSiteEvents(): boolean {
@@ -241,7 +246,7 @@ export class PredyxPortfolioSummary extends KitElement {
               const no = /(^no$| · no$)/i.test(title);
               const shares = Number(p.shares);
               const avg = cost > 0n && shares > 0 ? Number(cost) / shares : null;
-              const body = html`<div class="t"><div class="q" title=${m?.title ?? ''}>${m?.title ?? p.marketId}</div><div class="s"><b class=${no ? 'neg' : 'pos'}>${title.toLocaleUpperCase(this.loc)}</b> · ${this.shares(Math.round(shares))} @ ${this.price(avg)}</div></div>
+              const body = html`<div class="t"><div class="q" title=${m?.title ?? ''}>${m?.title ?? p.marketId}</div><div class="s"><b class=${no ? 'neg' : 'pos'}>${title.toLocaleUpperCase(this.loc)}</b> · ${this.shares(shares)} @ ${this.price(avg)}</div></div>
                 <div class="pl ${value - cost > 0n ? 'pos' : value - cost < 0n ? 'neg' : 'muted'}">${this.money(value - cost, { signed: true })}</div>`;
               const url = link(p.marketId);
               return url ? html`<a class="r" href=${url}>${body}</a>` : html`<div class="r">${body}</div>`;

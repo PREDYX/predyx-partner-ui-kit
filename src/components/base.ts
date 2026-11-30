@@ -3,6 +3,7 @@ import { KitError, type PredyxApi } from '../core/api.js';
 import { getKit, onKitChange, type Kit } from '../core/config.js';
 import { formatDate, formatMoney, formatPrice, formatRelative, formatShares, type MoneyOptions } from '../core/format.js';
 import type { StringKey } from '../core/i18n.js';
+import { FollowUp } from '../core/follow-up.js';
 import type { SiteEvent } from '../core/site-events.js';
 import { modeOf, parseTheme, themeVars, type ThemeInput } from '../core/theme.js';
 import type { MarketStatus } from '../core/types.js';
@@ -33,6 +34,14 @@ export class KitElement extends LitElement {
   private ownApi: PredyxApi | null = null;
   private offKit: (() => void) | null = null;
   private offEvents: (() => void) | null = null;
+  private offTick: (() => void) | null = null;
+  private ownOrderFollowUp: FollowUp | null = null;
+  private lastOwnOrder: Event | null = null;
+  private readonly onOwnOrderEvent = (e: Event) => {
+    this.lastOwnOrder = e;
+    this.ownOrderFollowUp ??= new FollowUp(() => this.lastOwnOrder && this.onOwnOrder(this.lastOwnOrder));
+    this.ownOrderFollowUp.run();
+  };
   private appliedVars: string[] = [];
   /** Set when the unit's rate source failed; money shows a placeholder. */
   protected unitError = false;
@@ -44,11 +53,42 @@ export class KitElement extends LitElement {
       this.kit = k;
       this.unitError = false;
       this.listenSiteEvents();
+      this.listenTicks();
       this.onKitChanged();
     });
     this.listenSiteEvents();
+    this.listenTicks();
+    if (this.wantsOwnOrders) {
+      document.addEventListener('predyx-order-placed', this.onOwnOrderEvent);
+      document.addEventListener('predyx-order-cancelled', this.onOwnOrderEvent);
+    }
     void this.refreshUnit();
   }
+
+  private listenTicks(): void {
+    this.offTick?.();
+    this.offTick = this.wantsTicks ? this.kit.feed.onTick(() => this.onTick()) : null;
+  }
+
+  /**
+   * Subclasses that show data the user's own orders change (balance, positions, orders, the book)
+   * set this and override onOwnOrder. It runs twice after each order or cancel anywhere on the
+   * page: soon, and again once the fill has settled (see core/follow-up.ts).
+   */
+  protected get wantsOwnOrders(): boolean {
+    return false;
+  }
+
+  /** The user placed or cancelled an order (`predyx-order-placed` / `predyx-order-cancelled`). */
+  protected onOwnOrder(_e: Event): void {}
+
+  /** Subclasses that refresh on the polling cadence set this and override onTick. */
+  protected get wantsTicks(): boolean {
+    return false;
+  }
+
+  /** Every `stream.pollMs` while the tab is visible (check `kit.feed.mode` for live data). */
+  protected onTick(): void {}
 
   private listenSiteEvents(): void {
     this.offEvents?.();
@@ -69,6 +109,11 @@ export class KitElement extends LitElement {
     this.offKit = null;
     this.offEvents?.();
     this.offEvents = null;
+    this.offTick?.();
+    this.offTick = null;
+    this.ownOrderFollowUp?.cancel();
+    document.removeEventListener('predyx-order-placed', this.onOwnOrderEvent);
+    document.removeEventListener('predyx-order-cancelled', this.onOwnOrderEvent);
   }
 
   /** Settings changed (configure() called again). Default: re-read the rate and re-render. */

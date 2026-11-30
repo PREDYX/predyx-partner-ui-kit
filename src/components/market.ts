@@ -2,6 +2,7 @@ import { css, html, nothing, type PropertyValues } from 'lit';
 import { liveStats, liveStatus } from '../core/market-state.js';
 import { KitError } from '../core/api.js';
 import type { StringKey } from '../core/i18n.js';
+import { orderEventMarket } from '../core/follow-up.js';
 import { marketOf, type SiteEvent } from '../core/site-events.js';
 import type { FeedMode, PublicTrade } from '../core/stream.js';
 import type { Chart, ChartPeriod, Market, OrderBook, Prices } from '../core/types.js';
@@ -409,6 +410,33 @@ export class PredyxMarket extends KitElement {
 
   protected override onSiteEvent(e: SiteEvent): void {
     if (this.marketId && marketOf(e) === this.marketId) void this.refreshMarket();
+  }
+
+  protected override get wantsOwnOrders(): boolean {
+    return true;
+  }
+
+  /** The user's own order in this market: book, trades, price, volume and traders right away. */
+  protected override onOwnOrder(e: Event): void {
+    const id = this.marketId;
+    const about = orderEventMarket(e);
+    if (!id || this.market.state !== 'ready' || (about && about !== id)) return;
+    void this.loadBook(true);
+    void this.loadTrades(id, this.seq);
+    void this.refreshMarket();
+    void this.kit.feed.refresh(id);
+  }
+
+  protected override get wantsTicks(): boolean {
+    return true;
+  }
+
+  /** Polling (no live stream): the book and the trades follow the price cadence. */
+  protected override onTick(): void {
+    const id = this.marketId;
+    if (!id || this.market.state !== 'ready' || this.feedMode === 'live' || this.market.data.status === 'resolved') return;
+    void this.loadBook(true);
+    void this.loadTrades(id, this.seq);
   }
 
   /** The market itself again (status, end date, winner), keeping chart and book. */

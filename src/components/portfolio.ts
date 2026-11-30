@@ -54,10 +54,7 @@ export class PredyxPortfolio extends KitElement {
   declare announcement: { ok: boolean; text: string } | null;
   private seq = 0;
   private timer: ReturnType<typeof setTimeout> | null = null;
-  private readonly onPlaced = () => {
-    if (this.timer) clearTimeout(this.timer);
-    this.timer = setTimeout(() => void this.load(true), 900);
-  };
+  private ticks = 0;
 
   constructor() {
     super();
@@ -207,19 +204,39 @@ export class PredyxPortfolio extends KitElement {
 
   override connectedCallback(): void {
     super.connectedCallback();
-    document.addEventListener('predyx-order-placed', this.onPlaced);
     void this.load();
   }
 
   override disconnectedCallback(): void {
     super.disconnectedCallback();
-    document.removeEventListener('predyx-order-placed', this.onPlaced);
     if (this.timer) clearTimeout(this.timer);
   }
 
   protected override onKitChanged(): void {
     super.onKitChanged();
     void this.load();
+  }
+
+  protected override get wantsOwnOrders(): boolean {
+    return true;
+  }
+
+  /** The user's own order or cancel anywhere on the page (refreshed soon and once it settled). */
+  protected override onOwnOrder(): void {
+    void this.load(true);
+  }
+
+  protected override get wantsTicks(): boolean {
+    return true;
+  }
+
+  /**
+   * Without live account events, resting orders can fill at any time: while some are open the
+   * portfolio is read again every third polling tick.
+   */
+  protected override onTick(): void {
+    if (this.kit.events.enabled || this.data.state !== 'ready' || !this.data.data?.orders.length) return;
+    if (++this.ticks % 3 === 0) void this.load(true);
   }
 
   protected override get wantsSiteEvents(): boolean {
@@ -295,7 +312,7 @@ export class PredyxPortfolio extends KitElement {
         ok: true,
         text: r.refundSats && r.refundSats !== '0' ? this.t('portfolio.cancelledRefund', { amount: this.money(r.refundSats) }) : this.t('portfolio.cancelled'),
       };
-      this.emit('order-cancelled', { orderId: o.orderId, refundSats: r.refundSats ?? null });
+      this.emit('order-cancelled', { orderId: o.orderId, marketId: o.marketId, refundSats: r.refundSats ?? null });
       await this.load(true);
     } catch (error) {
       this.announcement = { ok: false, text: this.errorText(error) };
