@@ -217,6 +217,80 @@ describe('PriceFeed: socket (one subscription for the whole partner)', () => {
     feed.close();
   });
 
+  it('backs off, stops after a few failed attempts, keeps polling and warns once', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { feed, sockets, api, calls } = setup({ pollMs: 1_000 });
+    feed.subscribe(M1, () => {});
+    feed.subscribe(M2, () => {});
+    expect(calls[0]!.opts).toMatchObject({ reconnection: true, reconnectionAttempts: 3, reconnectionDelay: 2_000, reconnectionDelayMax: 30_000 });
+    await vi.advanceTimersByTimeAsync(30);
+    api.pricesMany.mockClear();
+    for (let i = 0; i < 4; i++) sockets[0]!.fire('connect_error', new Error('websocket error'));
+    // failures do not each cause a burst of price reads
+    expect(api.pricesMany).not.toHaveBeenCalled();
+    expect(sockets[0]!.disconnectCalls).toBe(1);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0]![0])).toMatch(/polling every 1 s/);
+    expect(feed.mode).toBe('polling');
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(api.pricesMany.mock.calls.length).toBeGreaterThanOrEqual(2);
+    // a new subscriber does not open the stream again
+    feed.subscribe(ids(1)[0]!, () => {});
+    expect(sockets).toHaveLength(1);
+    // more errors from the dead socket stay silent
+    sockets[0]!.fire('connect_error', new Error('websocket error'));
+    expect(warn).toHaveBeenCalledTimes(1);
+    warn.mockRestore();
+    feed.close();
+  });
+
+  it('a refused key stops at once', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { feed, sockets } = setup();
+    feed.subscribe(M1, () => {});
+    sockets[0]!.fire('connect_error', new Error('invalid_key'));
+    expect(sockets[0]!.disconnectCalls).toBe(1);
+    expect(warn).toHaveBeenCalledTimes(1);
+    warn.mockRestore();
+    feed.close();
+  });
+
+  it('reconnect() tries the stream again after giving up', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { feed, sockets } = setup();
+    feed.subscribe(M1, () => {});
+    sockets[0]!.fire('connect_error', new Error('invalid_key'));
+    feed.reconnect();
+    expect(sockets).toHaveLength(2);
+    sockets[1]!.serverConnect();
+    expect(feed.mode).toBe('live');
+    warn.mockRestore();
+    feed.close();
+  });
+
+  it('refresh() reads a market now, past the cache, and delivers it', async () => {
+    const { feed, api } = setup({ key: null, pollMs: 0 });
+    const got: number[] = [];
+    feed.subscribe(M1, (p) => got.push(p.outcomes[0]!.price!));
+    await vi.advanceTimersByTimeAsync(30);
+    await feed.refresh(M1);
+    expect(api.pricesMany).toHaveBeenCalledTimes(2);
+    expect(got).toHaveLength(2);
+    feed.close();
+  });
+
+  it('onTick runs on the polling cadence and stops with its last listener', async () => {
+    const { feed } = setup({ key: null, pollMs: 1_000 });
+    let n = 0;
+    const off = feed.onTick(() => n++);
+    await vi.advanceTimersByTimeAsync(3_100);
+    expect(n).toBe(3);
+    off();
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(n).toBe(3);
+    feed.close();
+  });
+
   it('a malformed key opens no socket and polls', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const { feed, sockets, api } = setup({ key: 'pub_nope' });

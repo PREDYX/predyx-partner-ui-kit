@@ -38,6 +38,11 @@ export interface StreamOptions {
   pollMs?: number;
   /** How long a price read in bulk is reused for a market nobody follows live. Default 5 s. */
   cacheMs?: number;
+  /**
+   * Failed connection attempts in a row before the kit stops trying the stream and keeps polling
+   * (one warning in the console). Default 4. A rejected key stops at once.
+   */
+  maxFailures?: number;
 }
 
 export interface PublicTrade {
@@ -89,7 +94,14 @@ export class PriceFeed {
   /** The partner-wide price subscription is live: every followed market's price arrives. */
   private allLive = false;
   private readonly modeListeners = new Set<(m: FeedMode) => void>();
+  private readonly tickListeners = new Set<() => void>();
+  private tickTimer: ReturnType<typeof setInterval> | null = null;
   private currentMode: FeedMode;
+  /** Failed connection attempts in a row (reset on connect). */
+  private failures = 0;
+  /** The stream could not be reached: no more attempts for this configuration. */
+  private gaveUp = false;
+  private warned = false;
   private readonly onVisibility = () => {
     if (typeof document !== 'undefined' && !document.hidden) this.schedulePoll(0);
   };
@@ -104,16 +116,65 @@ export class PriceFeed {
   }
 
   private get canStream(): boolean {
-    return !!this.o.io && !!this.o.publishableKey && KEY.test(this.o.publishableKey);
+    return !this.gaveUp && !!this.o.io && !!this.o.publishableKey && KEY.test(this.o.publishableKey);
   }
 
   get mode(): FeedMode {
     return this.currentMode;
   }
 
+  /** Poll interval in ms (0: polling off). */
+  get pollMs(): number {
+    return Math.max(0, this.o.pollMs ?? 10_000);
+  }
+
   onMode(fn: (m: FeedMode) => void): () => void {
     this.modeListeners.add(fn);
     return () => this.modeListeners.delete(fn);
+  }
+
+  /**
+   * Called on the polling cadence (every `pollMs`, paused while the tab is hidden) for data the
+   * price stream signals when it is live: order books, recent trades, open orders. Listeners check
+   * `mode` themselves. No ticks with `pollMs: 0`.
+   */
+  onTick(fn: () => void): () => void {
+    this.tickListeners.add(fn);
+    if (!this.tickTimer && this.pollMs > 0) {
+      this.tickTimer = setInterval(() => {
+        if (typeof document !== 'undefined' && document.hidden) return;
+        for (const f of [...this.tickListeners]) {
+          try {
+            f();
+          } catch (err) {
+            console.error('[predyx] refresh failed', err);
+          }
+        }
+      }, this.pollMs);
+    }
+    return () => {
+      this.tickListeners.delete(fn);
+      if (this.tickListeners.size === 0 && this.tickTimer) {
+        clearInterval(this.tickTimer);
+        this.tickTimer = null;
+      }
+    };
+  }
+
+  /**
+   * Reads a market's prices now, bypassing the cache (after the user's own trade: volume, traders
+   * and the new price show without waiting for the next poll). Delivered to every subscriber.
+   */
+  async refresh(marketId: string): Promise<Prices | null> {
+    if (!UUID.test(marketId)) return null;
+    try {
+      const { prices } = await this.api.pricesMany([marketId]);
+      const p = prices.find((x) => x.marketId === marketId) ?? null;
+      if (p) this.deliver(p, false);
+      return p;
+    } catch {
+      return null;
+    }
   }
 
   /** The last price seen for a market (bulk read or stream), if any. */
@@ -186,7 +247,9 @@ export class PriceFeed {
   close(): void {
     if (this.pollTimer) clearTimeout(this.pollTimer);
     if (this.batchTimer) clearTimeout(this.batchTimer);
-    this.pollTimer = this.batchTimer = null;
+    if (this.tickTimer) clearInterval(this.tickTimer);
+    this.pollTimer = this.batchTimer = this.tickTimer = null;
+    this.tickListeners.clear();
     this.subs.clear();
     this.closeSocket();
     if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', this.onVisibility);
@@ -247,18 +310,24 @@ export class PriceFeed {
   // ------------------------------------------------------------------ socket
 
   private ensureSocket(): void {
-    if (this.socket || !this.o.io || !this.o.publishableKey) return;
+    if (this.socket || this.gaveUp || !this.o.io || !this.o.publishableKey) return;
     const base = (this.o.url || DEFAULT_STREAM_URL).replace(/\/+$/, '');
+    const max = this.maxFailures;
     const socket = this.o.io(`${base}/partner`, {
       path: '/v1/stream/',
       transports: ['websocket'],
       query: { key: this.o.publishableKey },
-      // The stream limits handshakes per IP; keep socket.io's backoff gentle.
+      // The stream limits handshakes per IP: back off (2 s, 4 s, 8 s … up to 30 s, with jitter)
+      // and stop after a few attempts; prices keep coming by polling meanwhile.
+      reconnection: true,
+      reconnectionAttempts: Math.max(0, max - 1),
       reconnectionDelay: 2_000,
       reconnectionDelayMax: 30_000,
+      randomizationFactor: 0.5,
     });
     this.socket = socket;
     socket.on('connect', () => {
+      this.failures = 0;
       socket.emit('subscribe', { all: true }, (ack: { ok: boolean } | undefined) => {
         if (this.socket !== socket || !ack?.ok) return;
         this.allLive = true;
@@ -273,19 +342,58 @@ export class PriceFeed {
     socket.on('trade', (t: PublicTrade) => this.subs.get(t?.marketId)?.trades.forEach((fn) => fn(t)));
     socket.on('book', (b: BookSignal) => this.subs.get(b?.marketId)?.book.forEach((fn) => fn(b)));
     const down = () => {
+      const wasLive = this.allLive || [...this.subs.values()].some((s) => s.joined);
       this.allLive = false;
       for (const s of this.subs.values()) s.joined = false;
-      this.setMode('polling');
-      this.schedulePoll(0);
+      this.setMode(this.idleMode);
+      // Catch up once when live prices stop; repeated failures do not each trigger a read.
+      if (wasLive) this.schedulePoll(0);
+      else this.schedulePoll(this.pollMs);
     };
     socket.on('disconnect', (reason: string) => {
+      if (this.socket !== socket) return;
       down();
       // The server closes sockets at the end of their lifetime; socket.io does not reconnect
       // after a server-side close by itself.
       if (reason === 'io server disconnect') setTimeout(() => this.socket === socket && socket.connect?.(), 2_000);
     });
-    socket.on('connect_error', down);
-    socket.on('stream.error', down);
+    socket.on('connect_error', (err: unknown) => {
+      if (this.socket !== socket) return;
+      down();
+      this.failures++;
+      const msg = String((err as { message?: unknown } | null)?.message ?? err ?? '');
+      // A key the stream refuses (wrong key, origin not allowed) will not work on a retry.
+      const refused = /key|unauthori[sz]ed|forbidden|origin|not allowed/i.test(msg);
+      if (refused || this.failures >= max) this.giveUp(refused ? `the stream refused the connection (${msg})` : `could not connect to ${base} after ${this.failures} attempts`);
+    });
+    socket.on('stream.error', () => this.socket === socket && down());
+  }
+
+  private get maxFailures(): number {
+    return Math.max(1, Math.floor(this.o.maxFailures ?? 4));
+  }
+
+  /** Stops trying the stream for this configuration; prices keep coming by polling. */
+  private giveUp(why: string): void {
+    this.gaveUp = true;
+    this.closeSocket();
+    this.schedulePoll(this.pollMs);
+    if (!this.warned) {
+      this.warned = true;
+      const poll = this.pollMs > 0 ? `polling every ${Math.round(this.pollMs / 1000)} s instead` : 'polling is off, prices load once';
+      console.warn(`[predyx] live prices unavailable: ${why}; ${poll}.`);
+    }
+  }
+
+  /** Tries the live stream again after it was given up (e.g. after the network came back). */
+  reconnect(): void {
+    if (!this.gaveUp) return;
+    this.gaveUp = false;
+    this.failures = 0;
+    if (this.subs.size && this.canStream) {
+      this.ensureSocket();
+      this.setMode(this.idleMode);
+    }
   }
 
   private join(marketId: string): void {
