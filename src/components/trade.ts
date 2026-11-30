@@ -4,6 +4,7 @@ import { KitError, newIdempotencyKey } from '../core/api.js';
 import { isAccountEvent, marketOf, type SiteEvent } from '../core/site-events.js';
 import type { StringKey } from '../core/i18n.js';
 import type { Market, Me, OrderInput, Prices, Quote, SellQuote, TimeInForce, TradeAccepted, TradeInput } from '../core/types.js';
+import { wholeShares } from '../core/format.js';
 import { primitives, tokens } from '../styles/shared.js';
 import { define, KitElement, type Load } from './base.js';
 
@@ -82,7 +83,7 @@ export class PredyxTrade extends KitElement {
   declare result: { ok: boolean; text: string; title?: string; lines?: string[] } | null;
   declare ownPrices: Prices | null;
   /** Server quote of the market order as entered (null: none needed or not asked yet). */
-  declare quote: { key: string; state: 'loading' | 'ready' | 'error'; data?: Quote } | null;
+  declare quote: { key: string; state: 'loading' | 'ready' | 'error'; data?: Quote; at?: number } | null;
   /** What selling the whole holding pays now (the sell limit and the "All" button). */
   declare sellAllQuote: { key: string; data: SellQuote } | null;
   /** Set by 25 % / 50 % / All: sell exactly these shares (shown as money); typing clears it. */
@@ -91,7 +92,6 @@ export class PredyxTrade extends KitElement {
   private pending: { key: string; fingerprint: string } | null = null;
   private unsubscribe: (() => void) | null = null;
   private refreshTimer: ReturnType<typeof setTimeout> | null = null;
-  private readonly onExternalChange = () => this.scheduleAccountRefresh(300);
 
   constructor() {
     super();
@@ -232,16 +232,12 @@ export class PredyxTrade extends KitElement {
 
   override connectedCallback(): void {
     super.connectedCallback();
-    document.addEventListener('predyx-order-cancelled', this.onExternalChange);
-    document.addEventListener('predyx-order-placed', this.onExternalChange);
     if (!this.market && this.marketId) void this.loadMarket();
     void this.loadAccount();
   }
 
   override disconnectedCallback(): void {
     super.disconnectedCallback();
-    document.removeEventListener('predyx-order-cancelled', this.onExternalChange);
-    document.removeEventListener('predyx-order-placed', this.onExternalChange);
     if (this.endTimer) clearTimeout(this.endTimer);
     if (this.quoteTimer) clearTimeout(this.quoteTimer);
     this.unsubscribe?.();
@@ -260,8 +256,14 @@ export class PredyxTrade extends KitElement {
     super.willUpdate(changed);
     if (changed.has('marketId') && changed.get('marketId') !== undefined && !this.market) void this.loadMarket();
     if (changed.has('market') || changed.has('marketId')) {
-      this.result = null;
+      // A fresh copy of the same market (volume after a trade) keeps the receipt on screen.
+      const before = (changed.get('market') as Market | undefined)?.marketId ?? (changed.get('marketId') as string | undefined);
+      if (before !== undefined && before !== (this.market?.marketId ?? this.marketId)) this.result = null;
       this.ensureOutcome();
+    }
+    // Prices moved: the estimate is asked for again (depth and fees change with the price).
+    if ((changed.has('livePrices') || changed.has('ownPrices')) && this.quote?.state === 'ready' && Date.now() - (this.quote.at ?? 0) > 2_000) {
+      this.requote();
     }
     if (changed.has('livePrices') && this.livePrices) {
       this.unsubscribe?.();
@@ -321,6 +323,17 @@ export class PredyxTrade extends KitElement {
     else if (!this.market && marketOf(e) === this.marketId) void this.loadMarket();
   }
 
+  protected override get wantsOwnOrders(): boolean {
+    return true;
+  }
+
+  /** Any order or cancel on the page: balance, holdings and the estimate again. */
+  protected override onOwnOrder(): void {
+    void this.loadAccount();
+    this.sellAllQuote = null;
+    this.requote();
+  }
+
   async loadAccount(): Promise<void> {
     if (this.me.state !== 'ready') this.me = { state: 'loading' };
     try {
@@ -366,6 +379,7 @@ export class PredyxTrade extends KitElement {
    * visitor enters the shares and submits.
    */
   prefill(o: { side?: 'buy' | 'sell'; price: number; shares?: number }): void {
+    if (!this.kinds.includes('limit')) return;
     const cents = Math.min(99, Math.max(1, Math.round(o.price * 100)));
     // the book row's size, as money at that price (the panel takes amounts, not shares)
     const amount = o.shares ? this.kit.unit.fromSats(BigInt(Math.max(1, Math.round(o.shares * (cents / 100))))) : undefined;
@@ -373,9 +387,13 @@ export class PredyxTrade extends KitElement {
     void this.updateComplete.then(() => (this.renderRoot as ShadowRoot).querySelector<HTMLInputElement>('#amount')?.focus());
   }
 
-  /** Limit and stop orders need an order book: not offered on a pure LMSR market (as on Predyx). */
+  /**
+   * Limit and stop orders need an order book: only on CLOB markets. LMSR (and legacy hybrid)
+   * markets take market orders only, and the order-type selector is not shown at all.
+   */
   private get kinds(): OrderKind[] {
-    return this.m?.pricing === 'lmsr' ? ['market'] : ['market', 'limit', 'stopLimit', 'stopMarket'];
+    // until the market is known nothing is taken away (a `kind` attribute survives the load)
+    return !this.m || this.m.pricing === 'clob' ? ['market', 'limit', 'stopLimit', 'stopMarket'] : ['market'];
   }
 
   private amountSats(): bigint | null {
@@ -413,7 +431,8 @@ export class PredyxTrade extends KitElement {
   }
 
   /** What winning shares pay after the win fee: floor(shares - floor(shares x win rate) - 1). */
-  private winPayout(shares: number): bigint {
+  private winPayout(sharesIn: number): bigint {
+    const shares = wholeShares(sharesIn);
     const win = (this.m?.fees?.winBps ?? 0) / 10_000;
     return BigInt(Math.max(0, Math.floor(shares - Math.floor(shares * win) - 1)));
   }
@@ -441,14 +460,23 @@ export class PredyxTrade extends KitElement {
     this.quoteTimer = setTimeout(() => void this.fetchQuote(key), 250);
   }
 
-  private async fetchQuote(key: string): Promise<void> {
+  private async fetchQuote(key: string, quiet = false): Promise<void> {
     const [marketId, outcomeId, side, by, value] = key.split('|') as [string, string, 'buy' | 'sell', 'amount' | 'shares', string];
     try {
       const data = await this.api.quote(marketId, { outcomeId, side, ...(by === 'shares' ? { shares: Number(value) } : { amountSats: value }) });
-      if (this.quote?.key === key) this.quote = { key, state: 'ready', data };
+      if (this.quote?.key === key) this.quote = { key, state: 'ready', data, at: Date.now() };
     } catch {
-      if (this.quote?.key === key) this.quote = { key, state: 'error' };
+      // a refresh that fails keeps the estimate it had
+      if (this.quote?.key === key && !quiet) this.quote = { key, state: 'error' };
     }
+  }
+
+  /** The same estimate again at today's prices, keeping the old one on screen meanwhile. */
+  private requote(): void {
+    const q = this.quote;
+    if (!q || q.state !== 'ready') return;
+    this.quote = { ...q, at: Date.now() };
+    void this.fetchQuote(q.key, true);
   }
 
   /** What the whole holding of the selected outcome pays now (sell limit, hint, All). */
@@ -468,7 +496,7 @@ export class PredyxTrade extends KitElement {
 
   protected override updated(changed: PropertyValues): void {
     super.updated(changed);
-    if (changed.has('side') || changed.has('outcomeId') || changed.has('held') || changed.has('loaded') || changed.has('market')) void this.loadSellAll();
+    if (changed.has('side') || changed.has('outcomeId') || changed.has('held') || changed.has('loaded') || changed.has('market') || (changed.has('sellAllQuote') && !this.sellAllQuote)) void this.loadSellAll();
   }
 
   private readyQuote(): Quote | null {
@@ -554,21 +582,26 @@ export class PredyxTrade extends KitElement {
     const dash = this.quote?.state === 'error' ? this.t('trade.quoteFailed') : '—';
     if (this.kind === 'market') {
       const q = this.readyQuote();
+      const sharesText = (n: number) => this.t('trade.sharesN', { n: this.shares(n) });
       if (this.side === 'buy') {
         const b = q?.side === 'buy' ? q : null;
-        rows.push([this.t('trade.estShares'), b ? this.shares(b.shares) : dash]);
+        // whole shares, rounded down as the bridge fills them
+        const got = b ? wholeShares(b.shares) : 0;
+        rows.push([this.t('trade.youPay'), b ? this.money(b.totalSats, { exact: true }) : dash]);
+        rows.push([this.t('trade.youGet'), b ? sharesText(got) : dash]);
         rows.push([this.t('trade.avgPrice'), b?.averagePrice != null ? this.price(b.averagePrice) : '—']);
         if (b?.priceImpact != null && Math.abs(b.priceImpact) >= 0.001) rows.push([this.t('trade.priceImpact'), this.percent(b.priceImpact)]);
-        rows.push([this.t('trade.fee'), b ? this.money(b.feeSats) : '—']);
-        rows.push(...this.winRows(b ? b.shares : 0, b ? BigInt(b.totalSats) : 0n));
+        if (b && BigInt(b.feeSats || '0') > 0n) rows.push([this.t('trade.feeQuoted'), this.money(b.feeSats, { exact: true })]);
+        rows.push(...this.winRows(got, b ? BigInt(b.totalSats) : 0n));
         return rows;
       }
       const s = q?.side === 'sell' ? q : null;
-      rows.push([this.t('trade.sharesToSell'), s ? this.shares(s.shares) : dash]);
+      rows.push([this.t('trade.youSell'), s ? sharesText(wholeShares(s.shares)) : dash]);
       rows.push([this.t('trade.avgPrice'), s?.averagePrice != null ? this.price(s.averagePrice) : '—']);
       if (s?.priceImpact != null && Math.abs(s.priceImpact) >= 0.001) rows.push([this.t('trade.priceImpact'), this.percent(s.priceImpact)]);
-      rows.push([this.t('trade.fee'), s ? this.money(s.feeSats) : '—']);
-      rows.push([this.t('trade.youReceive'), s ? this.money(s.amountSats) : '—']);
+      if (s && BigInt(s.feeSats || '0') > 0n) rows.push([this.t('trade.feeQuoted'), this.money(s.feeSats, { exact: true })]);
+      // proceeds rounded down
+      rows.push([this.t('trade.youReceive'), s ? this.money(s.amountSats) : dash]);
       return rows;
     }
     const n = this.orderShares();
@@ -663,7 +696,8 @@ export class PredyxTrade extends KitElement {
         this.touched = new Set();
         this.emit<OrderPlacedDetail>('order-placed', { marketId: m.marketId, outcomeId: this.outcomeId, kind: this.kind, side: this.side, request, result });
       }
-      this.scheduleAccountRefresh(800);
+      // an accepted order refreshes through onOwnOrder (the order-placed event)
+      if (!this.result?.ok) this.scheduleAccountRefresh(800);
     } catch (error) {
       if (error instanceof KitError && !error.isRetryable) this.pending = null;
       if (error instanceof KitError && error.isAuth) {
@@ -680,13 +714,14 @@ export class PredyxTrade extends KitElement {
 
   /** What the visitor sees after an accepted order: a receipt when it filled. */
   private receipt(result: { order?: Record<string, unknown> }, status: string, request: TradeInput | OrderInput): NonNullable<PredyxTrade['result']> {
-    const o = (result.order ?? {}) as { filledShares?: number | null; averagePrice?: number | null; proceedsSats?: string | null; amountSats?: string | null };
+    const o = (result.order ?? {}) as { filledShares?: number | null; averagePrice?: number | null; proceedsSats?: string | null; amountSats?: string | null; stakeSats?: string | null };
     const outcome = this.selection()?.title ?? '';
     if (status === 'filled' && o.filledShares) {
       const lines = [`${this.t('trade.receipt.shares')}: ${this.shares(o.filledShares)} @ ${this.price(o.averagePrice ?? null)}`];
       if (this.side === 'buy') {
-        const spent = 'amountSats' in request && request.amountSats ? request.amountSats : o.amountSats;
-        if (spent) lines.push(`${this.t('trade.receipt.spent')}: ${this.money(spent)}`);
+        // what was debited (stake: cost plus fee) when the bridge says, else what was asked for
+        const spent = o.stakeSats ?? ('amountSats' in request && request.amountSats ? request.amountSats : o.amountSats);
+        if (spent) lines.push(`${this.t('trade.receipt.spent')}: ${this.money(spent, { exact: true })}`);
         lines.push(this.t('trade.receipt.payout', { amount: this.money(this.winPayout(o.filledShares)), outcome }));
       } else if (o.proceedsSats) lines.push(`${this.t('trade.receipt.received')}: ${this.money(o.proceedsSats)}`);
       return { ok: true, title: this.t('trade.receipt.title'), text: this.t('trade.accepted'), lines };

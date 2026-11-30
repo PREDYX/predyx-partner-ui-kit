@@ -192,6 +192,10 @@ export interface Order {
   filledShares: number | null;
   averagePrice: number | null;
   proceedsSats: Sats | null;
+  /** Total debited for a buy (cost plus fee), when the bridge reports it. Prefer it to amountSats. */
+  stakeSats?: Sats | null;
+  costSats?: Sats | null;
+  feeSats?: Sats | null;
   rejection: { code: string; message: string } | null;
   createdAt: string | null;
 }
@@ -215,6 +219,8 @@ export interface Transaction {
   marketId?: string | null;
   outcomeId?: string | null;
   orderId?: string | null;
+  /** For a trade: the total the user paid (cost plus fee), unsigned. Preferred over amountSats when present. */
+  stakeSats?: Sats | null;
   createdAt: string;
 }
 

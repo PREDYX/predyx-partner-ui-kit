@@ -179,8 +179,16 @@ export class PredyxNotifications extends KitElement {
     if (isAccountEvent(e)) {
       this.held = null;
       if (e.type === 'trade.filled') {
-        const shares = this.shares(Number(d.shares ?? 0));
-        return this.add('ok', this.t(d.side === 'sell' ? 'notify.sold' : 'notify.bought', { shares }), marketId);
+        const sell = d.side === 'sell';
+        // a buy: the stake the user paid (cost plus fee) when the bridge sends it; a sell: proceeds
+        const paid = sell ? d.proceedsSats : (d.stakeSats ?? d.amountSats);
+        const money = paid !== undefined && paid !== null && /^\d+$/.test(String(paid)) ? this.money(String(paid), { exact: !sell }) : null;
+        const n = Number(d.shares ?? d.filledShares);
+        if (Number.isFinite(n) && n > 0) {
+          const shares = this.shares(n);
+          return this.add('ok', money ? this.t(sell ? 'notify.soldFor' : 'notify.boughtFor', { shares, amount: money }) : this.t(sell ? 'notify.sold' : 'notify.bought', { shares }), marketId);
+        }
+        return this.add('ok', this.t(sell ? 'notify.soldAmount' : 'notify.boughtAmount', { amount: money ?? '—' }), marketId);
       }
       if (e.type === 'payout.credited') return this.add('ok', this.t('notify.payout', { amount: amount(d.amountSats) }), marketId);
       if (e.type === 'balance.allocated') return this.add('info', this.t('notify.allocated', { amount: amount(d.amountSats) }), null);

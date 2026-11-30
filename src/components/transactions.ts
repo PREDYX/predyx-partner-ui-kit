@@ -112,6 +112,15 @@ export class PredyxTransactions extends KitElement {
     void this.load();
   }
 
+  protected override get wantsOwnOrders(): boolean {
+    return true;
+  }
+
+  /** The user's own order or cancel anywhere on the page (refreshed soon and once it settled). */
+  protected override onOwnOrder(): void {
+    void this.load(true);
+  }
+
   protected override get wantsSiteEvents(): boolean {
     return true;
   }
@@ -174,7 +183,10 @@ export class PredyxTransactions extends KitElement {
       <tbody>
         ${shown.map((t) => {
           const m = t.marketId ? d.markets.get(t.marketId) : undefined;
-          const amount = String(t.amountSats ?? '0');
+          // a trade shows the stake the user paid (cost plus fee) when the bridge sends it
+          const raw = String(t.amountSats ?? '0');
+          const stake = t.stakeSats && /^\d+$/.test(String(t.stakeSats)) && raw.startsWith('-') ? `-${t.stakeSats}` : null;
+          const amount = stake ?? raw;
           const neg = amount.startsWith('-');
           const title = m?.title ?? t.marketId ?? '';
           const link = m && this.marketHref ? html`<a href=${this.marketHref.replace('{id}', encodeURIComponent(m.marketId))}>${title}</a>` : title || html`<span class="muted">—</span>`;
@@ -182,7 +194,7 @@ export class PredyxTransactions extends KitElement {
             <td class="when">${this.date(t.createdAt, true)}</td>
             <td>${this.typeLabel(t.type)}</td>
             <td>${link}</td>
-            <td class="r num ${neg ? 'neg' : /[1-9]/.test(amount) ? 'pos' : ''}">${/^-?\d+$/.test(amount) ? this.money(amount, { signed: true }) : amount}</td>
+            <td class="r num ${neg ? 'neg' : /[1-9]/.test(amount) ? 'pos' : ''}">${/^-?\d+$/.test(amount) ? this.money(amount, { signed: true, exact: neg }) : amount}</td>
           </tr>`;
         })}
       </tbody>

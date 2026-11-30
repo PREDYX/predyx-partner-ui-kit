@@ -51,16 +51,24 @@ export interface MoneyOptions {
   satsLabel?: string;
   /** Short form for large numbers (1.2K); approximate, for volume only. */
   compact?: boolean;
+  /**
+   * What the user paid: shown exactly, with as many decimals as it needs (up to 8), instead of
+   * rounded down to the unit's decimals. 1995 sats at 10 sats per TIDE: "199.5 TIDE".
+   */
+  exact?: boolean;
 }
 
-/** Sats -> "1,234 sats", "120 MANA", "$12.50" in the configured unit. */
+/**
+ * Sats -> "1,234 sats", "120 MANA", "$12.50" in the configured unit: rounded down to the unit's
+ * decimals (default 0, whole units), in the platform's favour; `exact` for amounts the user paid.
+ */
 export function formatMoney(sats: bigint | string | number, unit: Unit, locale: string, o: MoneyOptions = {}): string {
-  const amount = unit.fromSats(sats);
+  const amount = o.exact ? unit.fromSatsExact(sats) : unit.fromSats(sats);
   let num: string;
   if (o.compact && Math.abs(Number(amount)) >= 10_000) {
     num = nf(locale, { notation: 'compact', maximumFractionDigits: 1 }).format(Number(amount));
   } else {
-    num = formatDecimal(amount, locale, { minDecimals: unit.decimals, maxDecimals: unit.decimals });
+    num = formatDecimal(amount, locale, { minDecimals: unit.decimals, maxDecimals: o.exact ? 8 : unit.decimals });
   }
   const sign = o.signed && /[1-9]/.test(amount) && !amount.startsWith('-') ? '+' : '';
   if (unit.isSats) return `${sign}${num} ${o.satsLabel ?? 'sats'}`;
@@ -85,10 +93,19 @@ export function formatPrice(p: number | null | undefined, locale: string, format
   return nf(locale, { style: 'percent', minimumFractionDigits: 0, maximumFractionDigits: digits }).format(p);
 }
 
-/** Shares, up to 2 decimals. */
+/**
+ * Whole shares, as Predyx counts them: rounded down (a buy receives the floor of the quote; the
+ * platform never rounds in the user's favour), with thousands separators. 2892.24 -> "2,892".
+ */
+export function wholeShares(n: number): number {
+  if (!Number.isFinite(n)) return 0;
+  // 1e-9 absorbs float noise such as 2892.9999999997 for a computed 2893
+  return n >= 0 ? Math.floor(n + 1e-9) : -Math.floor(-n + 1e-9);
+}
+
 export function formatShares(n: number | null | undefined, locale: string): string {
   if (n === null || n === undefined || !Number.isFinite(n)) return '—';
-  return nf(locale, { maximumFractionDigits: 2 }).format(n);
+  return nf(locale, { maximumFractionDigits: 0 }).format(wholeShares(n));
 }
 
 export function formatDate(iso: string | null | undefined, locale: string, withTime = false): string {

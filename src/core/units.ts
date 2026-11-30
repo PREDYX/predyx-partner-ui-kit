@@ -105,6 +105,22 @@ export class Unit {
   }
 
   /**
+   * Sats -> unit amount with up to 8 decimals (cut, trailing zeros dropped), for amounts shown
+   * exactly (what the user paid). Whole sats stay whole sats.
+   */
+  fromSatsExact(sats: bigint | string | number): string {
+    const s = typeof sats === 'bigint' ? sats : BigInt(typeof sats === 'number' ? Math.trunc(sats) : sats);
+    if (this.isSats) return s.toString();
+    if (this.rateStr === null) throw new Error('unit rate not loaded: call refresh() first');
+    const r = parseDecimal(this.rateStr);
+    const scale = 8;
+    const neg = s < 0n;
+    const scaled = ((neg ? -s : s) * 10n ** BigInt(r.scale + scale)) / r.n;
+    const plain = toDecimalString(neg ? -scaled : scaled, scale);
+    return plain.includes('.') ? plain.replace(/\.?0+$/, '') : plain;
+  }
+
+  /**
    * Same rule as toSats, synchronous, for live form validation and estimates. Null if the input
    * is not a non-negative decimal or the rate is not loaded. Orders use the SDK's toSats.
    */

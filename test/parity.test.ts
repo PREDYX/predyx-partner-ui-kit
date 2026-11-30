@@ -228,11 +228,12 @@ describe('<predyx-trade>', () => {
     quick[1]!.click();
     await settle(el);
     expect(el.amount).toBe('2000');
-    expect(deepText(el)).toContain('Estimated shares—'); // no spot-price guess while the quote runs
+    expect(deepText(el)).toContain('You get—'); // no spot-price guess while the quote runs
     await waitQuote(el);
     const text = deepText(el);
-    expect(text).toContain('Estimated shares3,960');
-    expect(text).toContain('Fee (estimate)20 sats');
+    expect(text).toContain('You pay2,000 sats');
+    expect(text).toContain('You get3,960 shares');
+    expect(text).toContain('Fee20 sats');
     expect(text).toContain('To win3,959 sats'); // floor(shares - win fee - 1)
     expect(text).toMatch(/Return if it wins\+9[78]/);
     const q = new URL(urls.find((u) => u.includes('/quote?'))!, 'http://x').searchParams;
@@ -258,7 +259,7 @@ describe('<predyx-trade>', () => {
     el.amount = '1000';
     await settle(el);
     await waitQuote(el);
-    expect(deepText(el)).toContain('Shares sold2,100');
+    expect(deepText(el)).toContain('You sell2,100 shares');
     expect(deepText(el)).toContain('You receive1,003 sats');
     (el.shadowRoot!.querySelector('form') as HTMLFormElement).dispatchEvent(new Event('submit', { cancelable: true }));
     await settle(el);

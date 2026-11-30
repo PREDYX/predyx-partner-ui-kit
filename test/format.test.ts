@@ -94,7 +94,12 @@ describe('prices, shares, dates', () => {
     expect(formatPrice(0.623, 'en', 'percent')).toBe('62%');
   });
   it('formatShares', () => {
-    expect(formatShares(1234.567, 'en')).toBe('1,234.57');
+    // whole shares, rounded down as Predyx fills them, never up
+    expect(formatShares(1234.567, 'en')).toBe('1,234');
+    expect(formatShares(2892.24, 'en')).toBe('2,892');
+    expect(formatShares(2892.999, 'en')).toBe('2,892');
+    expect(formatShares(2893 - 1e-12, 'en')).toBe('2,893');
+    expect(formatShares(0.4, 'en')).toBe('0');
     expect(formatShares(undefined, 'en')).toBe('—');
   });
   it('percentToPrice accepts both separators and only 0 < p < 1', () => {
