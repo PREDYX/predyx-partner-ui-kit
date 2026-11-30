@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import '../src/index.ts';
-import { configure, getKit, resetKit, resetSession } from '../src/core/config.ts';
+import { configure, getKit, resetKit, resetSession, setSessionUser } from '../src/core/config.ts';
 import { isResolved, isSettled, isVoided, liveStatus, settledAt, winPayoutSats } from '../src/core/market-state.ts';
 import type { Market } from '../src/core/types.ts';
 
@@ -125,18 +125,31 @@ describe('session reset (another user signs in)', () => {
     expect(deepText(tx)).not.toContain('Alice only');
   });
 
-  it('a user key: the first only records who is signed in, the same key again does nothing', async () => {
+  it('setSessionUser: the first only records who is signed in, the same key again does nothing', async () => {
     const { who, b } = site();
     configure({ api: { fetch: b.fn }, locale: 'en', stream: { pollMs: 0 } });
     const s0 = getKit().session;
-    resetSession('alice');
-    resetSession('alice');
+    setSessionUser('alice');
+    setSessionUser('alice');
     expect(getKit().session).toBe(s0);
     who.id = null;
+    setSessionUser(null);
+    expect(getKit().session).toBe(s0 + 1);
+    setSessionUser(null);
     resetSession(null);
     expect(getKit().session).toBe(s0 + 1);
-    resetSession(null);
+  });
+
+  it('resetSession(key) resets the first time too (a site calling it only after a sign-in)', () => {
+    const { b } = site();
+    configure({ api: { fetch: b.fn }, locale: 'en', stream: { pollMs: 0 } });
+    const s0 = getKit().session;
+    resetSession('bob');
     expect(getKit().session).toBe(s0 + 1);
+    resetSession('bob');
+    expect(getKit().session).toBe(s0 + 1);
+    resetSession();
+    expect(getKit().session).toBe(s0 + 2);
   });
 
   it('configure() for the stream or strings keeps the request layer; a new user or base URL does not', () => {

@@ -42,7 +42,7 @@ let pendingUser: { key: unknown } | null = null;
  */
 export function applyUserKey(userKey: unknown): void {
   if (userKey === undefined) return;
-  if (loaded) loaded.resetSession(userKey);
+  if (loaded) loaded.setSessionUser(userKey);
   else pendingUser = { key: userKey };
 }
 
@@ -61,7 +61,7 @@ export function loadKit(): Promise<KitModule> {
   loading ??= import('@predyx/partner-ui-kit/core')
     .then((core) => {
       if (pending) applyOptions(core, pending.options, pending.key);
-      if (pendingUser) core.resetSession(pendingUser.key);
+      if (pendingUser) core.setSessionUser(pendingUser.key);
       return import('@predyx/partner-ui-kit');
     })
     .then((m) => (loaded = m));

@@ -101,15 +101,18 @@ Without JavaScript, `<predyx-config>` takes the same settings as attributes: `ba
 The kit keeps the signed-in user's reads (balance, positions, orders, transactions, notifications) and one per-user event connection (`GET <baseUrl>/events`). When the user on your site changes without a page load (sign-out, another sign-in, an account switcher in a single-page app), tell the kit:
 
 ```js
-import { resetSession } from '@predyx/partner-ui-kit';
+import { resetSession, setSessionUser } from '@predyx/partner-ui-kit';
 
 await signOut(); // your own call; your session cookie changes
 resetSession(); // or resetSession(newUserId), or resetSession(null) when signed out
+
+// or, on every route change: resets only when the user differs from the last one
+setSessionUser(currentUser?.id ?? null);
 ```
 
 `resetSession()` forgets every per-user read (requests still in flight for the previous user are not handed to the new one), closes the per-user event connection and opens it again with the new cookie, and makes every element on the page drop the previous user's data at once and load again. Nothing is remounted; public data (prices, the price stream, your unit and strings) is kept.
 
-With a key, `resetSession(userKey)` is idempotent: the first key only records who is signed in, and the same key again does nothing, so you can call it on every route change. Without a key it always resets. Without JavaScript, set `user-key` on `<predyx-config>` (the user's id or any value that changes with the user, empty when signed out). In React, pass `userKey` to `<PredyxProvider>` (see the React package). A site that reloads the page on sign-in and sign-out needs none of this.
+With a key, `resetSession(userKey)` records the user and does nothing when called again with the same key; without a key it always resets. To tell the kit who is signed in on every route change instead, call `setSessionUser(userKey)`: the first call only records the user, the same user again does nothing, another user resets. Without JavaScript, set `user-key` on `<predyx-config>` (the user's id or any value that changes with the user, empty when signed out); it works like `setSessionUser`. In React, pass `userKey` to `<PredyxProvider>` (see the React package). A site that reloads the page on sign-in and sign-out needs none of this.
 
 ## Publishable key and price stream
 

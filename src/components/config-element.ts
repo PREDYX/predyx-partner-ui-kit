@@ -1,4 +1,4 @@
-import { configure, resetSession } from '../core/config.js';
+import { configure, setSessionUser } from '../core/config.js';
 import type { StringOverrides } from '../core/i18n.js';
 import type { IoLike } from '../core/stream.js';
 import { parseTheme } from '../core/theme.js';
@@ -46,7 +46,7 @@ export class PredyxConfig extends HTMLElement {
   }
 
   private session(): void {
-    if (this.hasAttribute('user-key')) resetSession(this.getAttribute('user-key') ?? '');
+    if (this.hasAttribute('user-key')) setSessionUser(this.getAttribute('user-key') ?? '');
   }
 
   private apply(): void {

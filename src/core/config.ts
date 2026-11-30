@@ -115,18 +115,16 @@ export function configure(next: KitOptions): Kit {
  * stream, the unit rate, strings) is kept.
  *
  * `userKey` (optional): the new user's id, or any value that changes with the user (null when
- * signed out). With a key, a call with the same key as the last one does nothing, and the first
- * key only records who is signed in, so it is safe to call on every render or route change.
- * Without a key, the session is always reset.
+ * signed out). It is recorded, and a call with the same key as the one recorded does nothing;
+ * any other call resets. To tell the kit who is signed in on every render or route change
+ * without a reset the first time, use `setSessionUser()`.
  */
 export function resetSession(userKey?: unknown): Kit {
   const current = getKit();
   if (userKey !== undefined) {
-    const first = !sessionKeySet;
-    const same = sessionKeySet && Object.is(sessionKey, userKey);
+    if (sessionKeySet && Object.is(sessionKey, userKey)) return current;
     sessionKey = userKey;
     sessionKeySet = true;
-    if (first || same) return current;
   }
   session++;
   current.events.close();
@@ -140,6 +138,21 @@ export function resetSession(userKey?: unknown): Kit {
   };
   listeners.forEach((fn) => fn(kit!));
   return kit;
+}
+
+/**
+ * Who is signed in on the partner's site (their id or any value that changes with the user,
+ * null when signed out), safe to call on every render or route change: the first call only
+ * records the user, the same user again does nothing, another user resets the session (see
+ * `resetSession()`). `<predyx-config user-key>` and the React provider's `userKey` use it.
+ */
+export function setSessionUser(userKey: unknown): Kit {
+  if (!sessionKeySet) {
+    sessionKey = userKey;
+    sessionKeySet = true;
+    return getKit();
+  }
+  return resetSession(userKey);
 }
 let sessionKeySet = false;
 
