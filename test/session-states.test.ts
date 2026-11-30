@@ -148,7 +148,7 @@ describe('session reset (another user signs in)', () => {
     resetSession();
     const second = getKit().api;
     expect(second).not.toBe(first);
-    configure({ theme: null });
+    configure({ priceFormat: 'cents' });
     expect(getKit().api).toBe(second);
     configure({ baseUrl: '/other' });
     expect(getKit().api).not.toBe(second);
