@@ -329,6 +329,8 @@ export const en = {
   'trade.receipt.shares': 'Shares',
   'trade.receipt.spent': 'Spent',
   'trade.receipt.received': 'Received',
+  'trade.receipt.refunded': 'Refunded (not filled)',
+  'notify.refunded': 'Refunded {amount} (the part of your order that did not fill)',
   'trade.receipt.payout': 'Pays {amount} if {outcome} wins',
   'trade.receipt.done': 'Done',
 

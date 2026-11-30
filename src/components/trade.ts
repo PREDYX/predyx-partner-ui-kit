@@ -714,7 +714,7 @@ export class PredyxTrade extends KitElement {
 
   /** What the visitor sees after an accepted order: a receipt when it filled. */
   private receipt(result: { order?: Record<string, unknown> }, status: string, request: TradeInput | OrderInput): NonNullable<PredyxTrade['result']> {
-    const o = (result.order ?? {}) as { filledShares?: number | null; averagePrice?: number | null; proceedsSats?: string | null; amountSats?: string | null; stakeSats?: string | null };
+    const o = (result.order ?? {}) as { filledShares?: number | null; averagePrice?: number | null; proceedsSats?: string | null; amountSats?: string | null; stakeSats?: string | null; refundSats?: string | null };
     const outcome = this.selection()?.title ?? '';
     if (status === 'filled' && o.filledShares) {
       const lines = [`${this.t('trade.receipt.shares')}: ${this.shares(o.filledShares)} @ ${this.price(o.averagePrice ?? null)}`];
@@ -722,6 +722,7 @@ export class PredyxTrade extends KitElement {
         // what was debited (stake: cost plus fee) when the bridge says, else what was asked for
         const spent = o.stakeSats ?? ('amountSats' in request && request.amountSats ? request.amountSats : o.amountSats);
         if (spent) lines.push(`${this.t('trade.receipt.spent')}: ${this.money(spent, { exact: true })}`);
+        if (o.refundSats && /^\d+$/.test(o.refundSats) && o.refundSats !== '0') lines.push(`${this.t('trade.receipt.refunded')}: ${this.money(o.refundSats, { exact: true })}`);
         lines.push(this.t('trade.receipt.payout', { amount: this.money(this.winPayout(o.filledShares)), outcome }));
       } else if (o.proceedsSats) lines.push(`${this.t('trade.receipt.received')}: ${this.money(o.proceedsSats)}`);
       return { ok: true, title: this.t('trade.receipt.title'), text: this.t('trade.accepted'), lines };

@@ -134,7 +134,12 @@ export class PredyxApi {
    * `GET <baseUrl>/me/transactions` itself (with `client.users.transactions`).
    */
   transactions = (q: { limit?: number; cursor?: string | null } = {}) => this.get<TransactionPage>('/me/transactions', { limit: q.limit, cursor: q.cursor ?? undefined });
-  cancel = (orderId: string) => this.send<CancelResult>('DELETE', `/orders/${enc(orderId)}`, undefined, newIdempotencyKey());
+  /**
+   * Cancels an order. `marketId` (the order's market) lets the handler drop only that market's
+   * cached reads; without it the handler drops all of them.
+   */
+  cancel = (orderId: string, marketId?: string | null) =>
+    this.send<CancelResult>('DELETE', `/orders/${enc(orderId)}`, undefined, newIdempotencyKey(), marketId ? { marketId } : undefined);
 
   /** The same settings against another route (an element's own `base-url`). */
   withBaseUrl(baseUrl: string): PredyxApi {
@@ -153,8 +158,8 @@ export class PredyxApi {
     return p;
   }
 
-  send<T>(method: 'POST' | 'DELETE', path: string, body: unknown, idempotencyKey: string): Promise<T> {
-    return this.run<T>(method, buildUrl(this.baseUrl, path), body, idempotencyKey);
+  send<T>(method: 'POST' | 'DELETE', path: string, body: unknown, idempotencyKey: string, query?: Query): Promise<T> {
+    return this.run<T>(method, buildUrl(this.baseUrl, path, query), body, idempotencyKey);
   }
 
   private async run<T>(method: string, url: string, body?: unknown, idempotencyKey?: string): Promise<T> {

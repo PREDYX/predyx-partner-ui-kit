@@ -260,7 +260,7 @@ describe('account components', () => {
     await settle(el);
     (el.shadowRoot!.querySelector('.confirm button.danger') as HTMLButtonElement).click();
     await settle(el);
-    expect(calls).toEqual(['/predyx/orders/o1']);
+    expect(calls).toEqual([`/predyx/orders/o1?marketId=${M1}`]); // only that market's cached reads are dropped
     expect(cancelled).toBe(true);
   });
 

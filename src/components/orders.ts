@@ -158,7 +158,7 @@ export class PredyxOrders extends KitElement {
     this.cancelling = o.orderId;
     this.announcement = null;
     try {
-      const r = await this.api.cancel(o.orderId);
+      const r = await this.api.cancel(o.orderId, o.marketId);
       this.announcement = { ok: true, text: r.refundSats && r.refundSats !== '0' ? this.t('portfolio.cancelledRefund', { amount: this.money(r.refundSats) }) : this.t('portfolio.cancelled') };
       this.emit('order-cancelled', { orderId: o.orderId, marketId: o.marketId, refundSats: r.refundSats ?? null });
       await this.load(true);

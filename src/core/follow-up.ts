@@ -1,9 +1,9 @@
 /**
- * Refreshes after the user's own order or cancel. An accepted market order may still be settling
- * when the first read comes back, and the SDK handler serves market reads from a short cache
- * (2 s by default), so the data is read twice: soon, and again once both have passed.
+ * Refreshes after the user's own order or cancel: at once (the SDK handler drops the market's
+ * cached reads after a trade, an order or a cancel), and once more shortly after, in case the
+ * fill was still settling.
  */
-export const FOLLOW_UP_MS: readonly number[] = [700, 2_600];
+export const FOLLOW_UP_MS: readonly number[] = [0, 1_500];
 
 export class FollowUp {
   private timers: Array<ReturnType<typeof setTimeout>> = [];

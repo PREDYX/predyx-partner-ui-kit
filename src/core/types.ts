@@ -196,6 +196,8 @@ export interface Order {
   stakeSats?: Sats | null;
   costSats?: Sats | null;
   feeSats?: Sats | null;
+  /** A market buy's unspent surplus, returned to the user. */
+  refundSats?: Sats | null;
   rejection: { code: string; message: string } | null;
   createdAt: string | null;
 }
@@ -221,6 +223,7 @@ export interface Transaction {
   orderId?: string | null;
   /** For a trade: the total the user paid (cost plus fee), unsigned. Preferred over amountSats when present. */
   stakeSats?: Sats | null;
+  feeSats?: Sats | null;
   createdAt: string;
 }
 

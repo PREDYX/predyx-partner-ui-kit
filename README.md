@@ -53,7 +53,7 @@ Routes the handler serves (all under the mount path):
 | `GET /markets/:id/quote?outcomeId=&side=buy\|sell&amountSats=` (or `shares=` for a sell) | every trade estimate |
 | `GET /categories` | category chips and tiles |
 | `GET /me`, `GET /me/positions`, `GET /me/orders[?marketId=]`, `GET /me/transactions` | account elements |
-| `POST /trades`, `POST /orders`, `DELETE /orders/:id` | trade panel, cancel buttons (`allowTrading: false` turns them off) |
+| `POST /trades`, `POST /orders`, `DELETE /orders/:id?marketId=` | trade panel, cancel buttons (`allowTrading: false` turns them off). After each, the handler drops that market's cached reads, so the next read is fresh. |
 
 Optional: **`GET /events`** (server-sent events, event name `predyx`, data `{ type, occurredAt, data }`) for live account events: balance changes, fills, payouts, market resolved or paused. The SDK handler does not serve it: relay the SDK's partner event stream (`openEventStream`, or the feed or webhooks) and send each browser only its own user's events plus `market.*` events. Turn it on with `configure({ events: true })`. Without it the elements refresh after the user's own orders and on the polling cadence.
 
@@ -154,7 +154,7 @@ Attributes: `market-id`, `outcome-id`, `side` (`buy`, `sell`), `kind` (`market`,
 | `<predyx-chart>` | `label`, `empty-text`, `price-format`; property `series` | |
 | `<predyx-config>` | see Configure | |
 
-After the user's own order or cancel, every element that shows affected data (balance, positions, open orders, the order book, recent trades, volume and traders) reads it again at once and once more when the fill has settled, with or without the live stream.
+After the user's own order or cancel, every element that shows affected data (balance, positions, open orders, the order book, recent trades, volume and traders) reads it again at once and once more shortly after (in case the fill was still settling), with or without the live stream.
 
 ## Theming
 
@@ -246,7 +246,7 @@ A complete page that shows one market's live chance, updating from the stream (o
 ## Amounts, shares and rounding
 
 - Amounts on the wire are whole sats as strings. `unit` controls what users see; conversion uses the SDK's `DisplayUnit` rules.
-- Money is shown in whole units by default (`decimals: 0`) and rounded **down**, in the platform's favour. What the user paid is shown exactly (a stake of 1,995 sats at 10 sats per unit is "199.5"). For trades and fills the kit shows the stake the user paid (`stakeSats`: cost plus fee) when the server sends it, else `amountSats`.
+- Money is shown in whole units by default (`decimals: 0`) and rounded **down**, in the platform's favour. What the user paid is shown exactly (a stake of 1,995 sats at 10 sats per unit is "199.5"). For trades and fills the kit shows the stake the user paid (`stakeSats`: cost plus fee) when the server sends it, else `amountSats`; when part of a market buy did not fill, the receipt and a `trade.refunded` toast show the refunded amount (`refundSats`).
 - Shares are always whole and rounded down, as Predyx fills them: a quote of 2,892.24 shares shows "2,892". Proceeds of a sale are rounded down too.
 - Prices are probabilities (0..1), shown as a chance or in cents.
 

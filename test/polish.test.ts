@@ -142,6 +142,54 @@ describe('whole shares and whole units', () => {
   });
 });
 
+describe('fresh reads and what was paid', () => {
+  it('a cancel names its market so the handler clears only that market', async () => {
+    const calls: string[] = [];
+    configure({ api: { fetch: backend(() => undefined, calls) }, locale: 'en', stream: { pollMs: 0 } });
+    await getKit().api.cancel('o-1', M1).catch(() => undefined);
+    expect(calls).toContain(`DELETE /predyx/orders/o-1?marketId=${M1}`);
+  });
+
+  it('changes are probability points, used as they are', async () => {
+    const { outcomeChange } = await import('../src/core/market-state.ts');
+    expect(outcomeChange({ change1d: 0.029 })).toEqual({ value: 0.029, period: '1d' });
+    expect(outcomeChange({ change1d: null, change1h: -0.5 })).toEqual({ value: -0.5, period: '1h' });
+  });
+
+  it('a filled buy\'s receipt shows what was paid and the refunded surplus', async () => {
+    const route = (p: string) => (p === `/markets/${M1}` ? market(M1, 'Q') : p === '/me' ? me : p === '/me/positions' ? { positions: [] } : p === '/prices' ? { prices: [] } : undefined);
+    const fetchFn = backend(route);
+    const wrapped = (async (u: RequestInfo | URL, i?: RequestInit) =>
+      i?.method === 'POST' ? Response.json({ accepted: true, order: { status: 'filled', filledShares: 2892.6, averagePrice: 0.68, amountSats: '1990', stakeSats: '1990', refundSats: '10' } }, { status: 202 }) : fetchFn(u, i)) as typeof fetch;
+    configure({ api: { fetch: wrapped }, unit: TIDE, locale: 'en', stream: { pollMs: 0 } });
+    const el = await mount('predyx-trade', { 'market-id': M1, 'outcome-id': 'y' });
+    el.amount = '200';
+    await settle(el);
+    (el.shadowRoot!.querySelector('form') as HTMLFormElement).dispatchEvent(new Event('submit', { cancelable: true }));
+    await settle(el);
+    const receipt = el.shadowRoot!.querySelector('[part="receipt"]')!.textContent!.replace(/\s+/g, ' ');
+    expect(receipt).toContain('Shares: 2,892 @');
+    expect(receipt).toContain('Spent: 199 TIDE');
+    expect(receipt).toContain('Refunded (not filled): 1 TIDE');
+  });
+
+  it('recent trades show what each trade paid; a refund event shows a toast', async () => {
+    const trades = [{ tradeId: 't1', side: 'buy', outcomeId: 'y', shares: 30, price: 0.5, amountSats: '15', stakeSats: '16', trader: 'you', at: new Date().toISOString() }];
+    const route = (p: string) =>
+      p === `/markets/${M1}` ? market(M1, 'Q', { pricing: 'clob' }) : p === '/prices' ? { prices: [] } : p.endsWith('/trades') ? { trades } : p.endsWith('/chart') ? { marketId: M1, period: '1d', points: [] } : p.endsWith('/orderbook') ? { marketId: M1, outcomeId: 'y', bids: [], asks: [], sequence: 1 } : p === '/me/positions' ? { positions: [] } : undefined;
+    configure({ api: { fetch: backend(route) }, locale: 'en', stream: { pollMs: 0 } });
+    const el = await mount('predyx-market', { 'market-id': M1, 'no-trade': '' });
+    await settle(el);
+    expect(deepText(el)).toContain('30 @ 50% · 16 sats');
+    const n = await mount('predyx-notifications', { duration: '0' });
+    getKit().events.dispatch({ type: 'trade.refunded', data: { externalUserId: 'u', marketId: M1, refundSats: '7' } });
+    await settle(n);
+    await sleep(20);
+    await settle(n);
+    expect(deepText(n)).toContain('Refunded 7 sats');
+  });
+});
+
 describe('order types by market', () => {
   for (const pricing of ['lmsr', 'hybrid'] as const) {
     it(`${pricing}: no order-type selector, market orders only`, async () => {
@@ -178,7 +226,7 @@ describe('<predyx-markets> for a real site', () => {
         prices: want.map((id) =>
           id === ids[3]
             ? { marketId: id, outcomes: [{ outcomeId: 'a', price: 0.7, change1d: -0.05 }, { outcomeId: 'b', price: 0.3, change1d: 0.05 }], updatedAt: null }
-            : { marketId: id, outcomes: [{ outcomeId: 'y', price: 0.62, change1d: null, change1h: 3.1 }, { outcomeId: 'n', price: 0.38 }], updatedAt: null },
+            : { marketId: id, outcomes: [{ outcomeId: 'y', price: 0.62, change1d: null, change1h: 0.031 }, { outcomeId: 'n', price: 0.38 }], updatedAt: null },
         ),
       };
     }
@@ -201,12 +249,12 @@ describe('<predyx-markets> for a real site', () => {
     expect(chips()).toEqual(['All', 'Sports', 'Crypto', 'Politics']);
   });
 
-  it('shows the price change on cards, rows and the table (percent-point values tolerated)', async () => {
+  it('shows the price change on cards, rows and the table', async () => {
     configure({ api: { fetch: backend(route) }, locale: 'en', stream: { pollMs: 0 } });
     const el = await mount('predyx-markets', { 'no-filters': '' });
     await settle(el);
     const text = deepText(el);
-    expect(text).toContain('▲ 3%'); // change1h 3.1 read as 3.1 points
+    expect(text).toContain('▲ 3%'); // change1h 0.031 = 3.1 points
     expect(text).toContain('▼ 5%'); // multi-outcome rows
     el.layout = 'list';
     await settle(el);

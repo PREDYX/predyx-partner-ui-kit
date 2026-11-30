@@ -52,7 +52,17 @@ export interface PublicTrade {
   outcomeId: string;
   shares: number;
   price: number;
+  /** What the trader paid on a buy (stake), what the sale paid on a sell. */
   amountSats: string;
+  /** Recent-trades route only: total debited (cost plus fee) and the parts of it. */
+  stakeSats?: string | null;
+  costSats?: string | null;
+  feeSats?: string | null;
+  /** A market buy's unspent surplus, returned to the trader. */
+  refundSats?: string | null;
+  remainderSats?: string | null;
+  proceedsSats?: string | null;
+  grossSats?: string | null;
   trader: string;
   at: string;
 }

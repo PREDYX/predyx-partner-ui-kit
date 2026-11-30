@@ -842,6 +842,12 @@ export class PredyxMarket extends KitElement {
     </section>`;
   }
 
+  /** What a trade moved: the stake paid on a buy (exact), the proceeds of a sale (rounded down). */
+  private paid(t: PublicTrade) {
+    const sats = t.side === 'buy' ? (t.stakeSats ?? t.amountSats) : (t.proceedsSats ?? t.amountSats);
+    return sats && /^\d+$/.test(String(sats)) ? html` · ${this.money(String(sats), { exact: t.side === 'buy' })}` : nothing;
+  }
+
   private renderTrades(m: Market) {
     if (m.status === 'pending') return nothing;
     const name = (id: string) => m.outcomes.find((o) => o.outcomeId === id || o.noOutcomeId === id)?.title ?? '';
@@ -852,7 +858,7 @@ export class PredyxMarket extends KitElement {
             ${this.trades.slice(0, 12).map(
               (t) => html`<li class="row between">
                 <span><span class="${t.side === 'buy' ? 'pos' : 'neg'}">${this.t(t.side === 'buy' ? 'trade.buy' : 'trade.sell')}</span> ${name(t.outcomeId)} · <span class="muted">${t.trader}</span></span>
-                <span class="num">${this.shares(t.shares)} @ ${this.price(t.price)} <span class="muted small">${this.relative(t.at)}</span></span>
+                <span class="num">${this.shares(t.shares)} @ ${this.price(t.price)}${this.paid(t)} <span class="muted small">${this.relative(t.at)}</span></span>
               </li>`,
             )}
           </ul>`

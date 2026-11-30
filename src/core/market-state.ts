@@ -21,11 +21,10 @@ export function msUntilEnd(m: Pick<Market, 'status' | 'endTime'>, now = Date.now
 
 /**
  * An outcome's price change in probability points (0.031 = 3.1 points): over the last day, else
- * the last hour. A value outside -1..1 can only be in percent points and is scaled down (some
- * backends send 3.1 for 3.1 points).
+ * the last hour.
  */
 export function outcomeChange(row: Pick<OutcomePrice, 'change1d' | 'change1h'> | null | undefined): { value: number; period: '1d' | '1h' } | null {
-  const norm = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) ? (Math.abs(x) > 1 ? x / 100 : x) : null);
+  const norm = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) ? x : null);
   const d = norm(row?.change1d);
   if (d !== null) return { value: d, period: '1d' };
   const h = norm(row?.change1h);
