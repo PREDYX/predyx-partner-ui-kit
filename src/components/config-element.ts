@@ -21,14 +21,25 @@ import { define } from './base.js';
 export class PredyxConfig extends HTMLElement {
   static observedAttributes = ['base-url', 'locale', 'unit-code', 'unit-rate', 'unit-decimals', 'unit-symbol', 'publishable-key', 'stream-url', 'poll-ms', 'price-format', 'events', 'theme', 'strings', 'user-key'];
 
+  /** Set once connected: until then the attributes are read together, in one configure(). */
+  private connected = false;
+
   connectedCallback(): void {
     this.style.display = 'none';
+    this.connected = true;
     this.apply();
     this.session();
   }
 
+  disconnectedCallback(): void {
+    this.connected = false;
+  }
+
   attributeChangedCallback(name: string): void {
-    if (!this.isConnected) return;
+    // An element upgraded after the page was parsed gets one callback per attribute before
+    // connectedCallback: they are applied there at once (one configure, not one per attribute,
+    // each of which reloaded every element on the page).
+    if (!this.isConnected || !this.connected) return;
     // user-key: the signed-in user (any value that changes with the user, empty when signed out)
     if (name === 'user-key') this.session();
     else this.apply();
