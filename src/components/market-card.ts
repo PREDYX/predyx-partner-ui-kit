@@ -1,5 +1,5 @@
 import { css, html, nothing, svg } from 'lit';
-import { isResolved, isSettled, isVoided, liveStats, liveStatus, outcomeChange, winnerOf } from '../core/market-state.js';
+import { isResolved, isSettled, isVoided, liveStats, liveStatus, outcomeChange, settledAt, winnerOf } from '../core/market-state.js';
 import { marketOf, type SiteEvent } from '../core/site-events.js';
 import type { Market, Prices } from '../core/types.js';
 import { watchlist } from '../core/watchlist.js';
@@ -746,6 +746,15 @@ export class PredyxMarketCard extends KitElement {
     return null;
   }
 
+  /** The footer's time: when it ends or ended; for a settled market the date of the result, if known. */
+  private renderWhen(m: Market, ended: boolean | '' | null) {
+    if (isSettled(m)) {
+      const at = settledAt(m);
+      return at ? html`<span>${this.t('market.settledOn', { date: this.date(at) })}</span>` : nothing;
+    }
+    return m.endTime ? html`<span>${this.t(ended ? 'markets.ended' : 'markets.ends', { when: this.relative(m.endTime) })}</span>` : nothing;
+  }
+
   private renderDefault(m: Market) {
     const ended = m.endTime && new Date(m.endTime).getTime() < Date.now();
     return html`<article class="card c" part="card">
@@ -753,7 +762,7 @@ export class PredyxMarketCard extends KitElement {
       ${this.renderEnded(m) ?? nothing}
       <div class="foot">
         <span>${this.t('markets.traders', { n: liveStats(m, this.livePrices).traderCount })}</span>
-        ${m.endTime ? html`<span>${this.t(ended ? 'markets.ended' : 'markets.ends', { when: this.relative(m.endTime) })}</span>` : nothing}
+        ${this.renderWhen(m, ended)}
       </div>
     </article>`;
   }
@@ -819,7 +828,7 @@ export class PredyxMarketCard extends KitElement {
 
   private renderFeatured(m: Market) {
     const url = this.marketUrl(m);
-    const meta = [m.categories[0] ? capitalize(m.categories[0]) : null, this.t('card.volume', { amount: this.money(m.volumeSats, { compact: true }) }), m.endTime ? this.t('markets.ends', { when: this.date(m.endTime) }) : null].filter(Boolean).join(' · ');
+    const meta = [m.categories[0] ? capitalize(m.categories[0]) : null, this.t('card.volume', { amount: this.money(m.volumeSats, { compact: true }) }), isSettled(m) ? (settledAt(m) ? this.t('market.settledOn', { date: this.date(settledAt(m)!) }) : null) : m.endTime ? this.t('markets.ends', { when: this.date(m.endTime) }) : null].filter(Boolean).join(' · ');
     return html`<article class="card c" part="card">
       <div class="hero-meta"><span class="flag">${this.t('card.featured')}</span><span>${meta}</span>${this.badge(m)}<span style="flex:1"></span>${this.watchButton(m)}</div>
       ${this.renderTitle(m)} ${m.type === 'binary' ? this.renderChance(m) : nothing} ${this.renderBars(m, this.maxOutcomes ?? 4)} ${this.renderEnded(m) ?? nothing}
