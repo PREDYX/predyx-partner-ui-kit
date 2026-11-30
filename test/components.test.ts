@@ -37,6 +37,8 @@ afterEach(() => {
 });
 
 async function settle(el: Element): Promise<void> {
+  // the price feed batches requests for 25 ms: let it fire
+  await new Promise((r) => setTimeout(r, 40));
   for (let i = 0; i < 8; i++) {
     await new Promise((r) => setTimeout(r, 0));
     await (el as HTMLElement & { updateComplete: Promise<unknown> }).updateComplete;

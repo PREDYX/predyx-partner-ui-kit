@@ -252,14 +252,31 @@ export class PredyxPortfolio extends KitElement {
       const prices = new Map<string, Prices>();
       // one bulk request for every position's market (shared feed)
       for (const r of await Promise.allSettled(priceIds.map((id) => this.kit.feed.get(id)))) if (r.status === 'fulfilled') prices.set(r.value.marketId, r.value);
-      // Orders can only be read per market: positions' markets first, then other open markets.
-      const orderIds = [...new Set([...positions.map((p) => p.marketId), ...[...markets.values()].filter((m) => m.status === 'open').map((m) => m.marketId)])];
-      const checked = orderIds.slice(0, Math.max(1, this.maxOrderMarkets));
-      const orders: Order[] = [];
-      for (const r of await pool(checked, 4, (id) => api.orders(id))) if (r.status === 'fulfilled') orders.push(...(r.value.orders ?? []).filter(isOpenOrder));
+      // Open orders in every market, paged (one or two requests); an older backend that only
+      // answers per market falls back to reading the markets one by one.
+      let orders: Order[] = [];
+      let ordersPartial = false;
+      try {
+        for (let page = 1; page <= 20; page++) {
+          const r = await api.openOrders({ page, limit: 50 });
+          if (r.page === undefined && page === 1) throw new Error('per-market backend');
+          orders.push(...(r.orders ?? []).filter(isOpenOrder));
+          if (!r.hasMore) break;
+          if (page === 20) ordersPartial = true;
+        }
+      } catch {
+        orders = [];
+        const orderIds = [...new Set([...positions.map((p) => p.marketId), ...[...markets.values()].filter((m) => m.status === 'open').map((m) => m.marketId)])];
+        const checked = orderIds.slice(0, Math.max(1, this.maxOrderMarkets));
+        for (const r of await pool(checked, 4, (id) => api.orders(id))) if (r.status === 'fulfilled') orders.push(...(r.value.orders ?? []).filter(isOpenOrder));
+        ordersPartial = orderIds.length > checked.length;
+      }
       orders.sort((a, b) => new Date(b.createdAt ?? 0).getTime() - new Date(a.createdAt ?? 0).getTime());
+      // markets of orders the market list did not include (names in the table)
+      const unseen = [...new Set(orders.map((o) => o.marketId))].filter((id) => !markets.has(id));
+      for (const r of await pool(unseen, 4, (id) => api.market(id))) if (r.status === 'fulfilled') markets.set(r.value.marketId, r.value);
       if (seq !== this.seq) return;
-      this.data = { state: 'ready', data: { me, positions, orders, markets, prices, ordersPartial: orderIds.length > checked.length } };
+      this.data = { state: 'ready', data: { me, positions, orders, markets, prices, ordersPartial } };
     } catch (error) {
       if (seq !== this.seq) return;
       if (error instanceof KitError && error.isAuth) {

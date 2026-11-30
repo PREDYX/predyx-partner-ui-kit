@@ -122,6 +122,9 @@ export class PredyxApi {
   positions = (q: { status?: 'open' | 'closed' | 'resoluted' | 'exited' | 'all'; limit?: number; page?: number } = {}) =>
     this.get<PositionPage>('/me/positions', q);
   orders = (marketId: string) => this.get<{ orders: Order[] }>('/me/orders', { marketId });
+  /** Open orders in every market, a page at a time (page 1-20, limit 1-50), most recently active first. */
+  openOrders = (q: { page?: number; limit?: number } = {}) =>
+    this.get<{ orders: Order[]; page?: number; limit?: number; total?: number; hasMore?: boolean }>('/me/orders', { page: q.page, limit: q.limit });
   /** Market order. Pass the same key again only to retry the very same order. */
   trade = (input: TradeInput, idempotencyKey = newIdempotencyKey()) => this.send<TradeAccepted>('POST', '/trades', input, idempotencyKey);
   /** Limit or stop order. */

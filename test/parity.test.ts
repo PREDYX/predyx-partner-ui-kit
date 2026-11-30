@@ -37,6 +37,8 @@ afterEach(() => {
 });
 
 async function settle(el: Element): Promise<void> {
+  // the price feed batches requests for 25 ms: let it fire
+  await new Promise((r) => setTimeout(r, 40));
   for (let i = 0; i < 10; i++) {
     await new Promise((r) => setTimeout(r, 0));
     await (el as HTMLElement & { updateComplete: Promise<unknown> }).updateComplete;
@@ -387,5 +389,28 @@ describe('live events', () => {
   it('<predyx-config events> turns the event channel on at <base-url>/events', async () => {
     await mount('predyx-config', { 'base-url': '/api/predyx', events: '' });
     expect(getKit().events.url).toBe('/api/predyx/events');
+  });
+});
+
+describe('<predyx-portfolio>: open orders in every market', () => {
+  it('reads the paged list once (no per-market loop), also markets the list did not include', async () => {
+    const urls: string[] = [];
+    const order = { orderId: 'o1', status: 'open', type: 'limit', side: 'buy', marketId: M2, outcomeId: 'y', shares: 100, amountSats: null, price: 0.05, stopPrice: null, filledShares: 0, averagePrice: null, proceedsSats: null, rejection: null, createdAt: '2026-11-30T00:00:00Z' };
+    const routes = {
+      '/me': { externalUserId: 'u', displayName: null, status: 'ACTIVE', availableSats: '0', lockedSats: '0', createdAt: '' },
+      '/me/positions': { positions: [] },
+      '/markets': { markets: [market(M1, 'Alpha')], nextCursor: null },
+      [`/markets/${M2}`]: market(M2, 'Beta', { pricing: 'clob' }),
+      '/me/orders': { orders: [order], page: 1, limit: 50, total: 1, hasMore: false },
+    };
+    const fetchFn = backend(routes);
+    configure({ api: { fetch: (async (u: RequestInfo | URL, i?: RequestInit) => (urls.push(String(u)), fetchFn(u, i))) as typeof fetch }, locale: 'en', stream: { pollMs: 0 } });
+    const el = await mount('predyx-portfolio');
+    (el as unknown as { tab: string }).tab = 'orders';
+    await settle(el);
+    const orderCalls = urls.filter((u) => u.startsWith('/predyx/me/orders'));
+    expect(orderCalls).toHaveLength(1);
+    expect(orderCalls[0]).not.toContain('marketId=');
+    expect(deepText(el)).toContain('Beta');
   });
 });
