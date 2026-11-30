@@ -47,11 +47,18 @@ export interface Kit {
   readonly events: SiteEvents;
   /** Increases on every configure(); components use it to know they must reload. */
   readonly version: number;
+  /**
+   * Increases on every resetSession(): the signed-in user changed. Components drop what they
+   * showed for the previous user (balance, positions, orders, history, toasts) and read again.
+   */
+  readonly session: number;
 }
 
 let options: KitOptions = {};
 let kit: Kit | null = null;
 let version = 0;
+let session = 0;
+let sessionKey: unknown = undefined;
 const listeners = new Set<(k: Kit) => void>();
 
 function pageLocale(): string {
@@ -59,8 +66,18 @@ function pageLocale(): string {
   return l || 'en';
 }
 
+/** The options the current request layer was made from (kept while they do not change). */
+let apiFrom: { api: KitOptions['api']; baseUrl: string } | null = null;
+
 function build(o: KitOptions, previous: Kit | null): Kit {
-  const api = o.api instanceof PredyxApi ? o.api : new PredyxApi({ ...(o.api ?? {}), baseUrl: o.baseUrl ?? (o.api as ApiOptions | undefined)?.baseUrl });
+  // Same request settings (another configure() for the stream, strings or theme, or the first
+  // configure() naming the default base URL after an element already read with the defaults):
+  // the same request layer, so reads already in flight are shared with the elements that reload
+  // now instead of being sent again.
+  const baseUrl = o.baseUrl ?? (o.api instanceof PredyxApi ? o.api.baseUrl : o.api?.baseUrl) ?? '/predyx';
+  const same = !!previous && !!apiFrom && apiFrom.api === o.api && apiFrom.baseUrl === baseUrl;
+  const api = same ? previous.api : o.api instanceof PredyxApi ? o.api : new PredyxApi({ ...(o.api ?? {}), baseUrl: o.baseUrl ?? (o.api as ApiOptions | undefined)?.baseUrl });
+  apiFrom = { api: o.api, baseUrl };
   previous?.feed.close();
   previous?.events.close();
   return {
@@ -74,6 +91,7 @@ function build(o: KitOptions, previous: Kit | null): Kit {
     priceFormat: o.priceFormat === 'cents' ? 'cents' : 'percent',
     events: new SiteEvents(o.events === true ? `${api.baseUrl.replace(/\/+$/, '')}/events` : o.events && typeof o.events === 'object' ? o.events.url : null),
     version: ++version,
+    session,
   };
 }
 
@@ -88,6 +106,55 @@ export function configure(next: KitOptions): Kit {
   listeners.forEach((fn) => fn(kit!));
   return kit;
 }
+
+/**
+ * The signed-in user on the partner's site changed (sign-out, another sign-in). Forgets every
+ * per-user read the kit holds (requests in flight are not shared with the new user), closes the
+ * per-user event connection and opens it again (with the new user's cookie), and makes every
+ * element on the page drop the previous user's data and load again. Public data (the price
+ * stream, the unit rate, strings) is kept.
+ *
+ * `userKey` (optional): the new user's id, or any value that changes with the user (null when
+ * signed out). It is recorded, and a call with the same key as the one recorded does nothing;
+ * any other call resets. To tell the kit who is signed in on every render or route change
+ * without a reset the first time, use `setSessionUser()`.
+ */
+export function resetSession(userKey?: unknown): Kit {
+  const current = getKit();
+  if (userKey !== undefined) {
+    if (sessionKeySet && Object.is(sessionKey, userKey)) return current;
+    sessionKey = userKey;
+    sessionKeySet = true;
+  }
+  session++;
+  current.events.close();
+  kit = {
+    ...current,
+    // a fresh request layer: nothing in flight for the previous user is handed to the new one
+    api: current.api.withBaseUrl(current.api.baseUrl),
+    events: new SiteEvents(current.events.url),
+    version: ++version,
+    session,
+  };
+  listeners.forEach((fn) => fn(kit!));
+  return kit;
+}
+
+/**
+ * Who is signed in on the partner's site (their id or any value that changes with the user,
+ * null when signed out), safe to call on every render or route change: the first call only
+ * records the user, the same user again does nothing, another user resets the session (see
+ * `resetSession()`). `<predyx-config user-key>` and the React provider's `userKey` use it.
+ */
+export function setSessionUser(userKey: unknown): Kit {
+  if (!sessionKeySet) {
+    sessionKey = userKey;
+    sessionKeySet = true;
+    return getKit();
+  }
+  return resetSession(userKey);
+}
+let sessionKeySet = false;
 
 /** The current settings (built with defaults on first use). */
 export function getKit(): Kit {
@@ -106,4 +173,7 @@ export function resetKit(): void {
   kit?.events.close();
   options = {};
   kit = null;
+  apiFrom = null;
+  sessionKey = undefined;
+  sessionKeySet = false;
 }

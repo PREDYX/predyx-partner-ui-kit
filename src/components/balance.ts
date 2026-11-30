@@ -147,11 +147,22 @@ export class PredyxBalance extends KitElement {
     if (isAccountEvent(e)) this.onOrder();
   }
 
+  protected override onSessionReset(): void {
+    if (this.soon) clearTimeout(this.soon);
+    if (this.deltaTimer) clearTimeout(this.deltaTimer);
+    this.delta = null;
+    this.data = { state: 'idle' };
+  }
+
+  private seq = 0;
+
   async load(): Promise<void> {
+    const seq = ++this.seq;
     if (this.data.state === 'idle') this.data = { state: 'loading' };
     try {
       const before = this.data.state === 'ready' && this.data.data ? BigInt(this.data.data.availableSats || '0') : null;
       const me = await this.api.me();
+      if (seq !== this.seq) return;
       this.data = { state: 'ready', data: me };
       const now = BigInt(me.availableSats || '0');
       if (before !== null && now !== before) {
@@ -160,6 +171,7 @@ export class PredyxBalance extends KitElement {
         this.deltaTimer = setTimeout(() => (this.delta = null), 4000);
       }
     } catch (error) {
+      if (seq !== this.seq) return;
       this.data = error instanceof KitError && error.isAuth ? { state: 'ready', data: null } : { state: 'error', error, data: this.data.state === 'ready' ? (this.data.data ?? undefined) : undefined };
     }
   }

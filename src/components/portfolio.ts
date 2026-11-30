@@ -1,6 +1,7 @@
 import { css, html, nothing } from 'lit';
-import { KitError } from '../core/api.js';
+import { KitError, type PredyxApi } from '../core/api.js';
 import type { StringKey } from '../core/i18n.js';
+import { isResolved, isSettled, isVoided, winPayoutSats } from '../core/market-state.js';
 import { isAccountEvent, marketOf, type SiteEvent } from '../core/site-events.js';
 import { isOpenOrder, type Market, type Me, type Order, type Position, type Prices } from '../core/types.js';
 import { Unit } from '../core/units.js';
@@ -24,7 +25,10 @@ interface Data {
  * with cancel.
  *
  * Attributes: `tab` (positions | orders), `market-href` (link template such as `/markets/{id}`),
- * `max-order-markets` (how many markets are checked for open orders, default 30).
+ * `max-order-markets` (only for an older handler without the paged open-orders read: how many
+ * markets are checked one by one, default 30). Open orders in every market come from one paged
+ * read (`GET /me/orders?page=&limit=`), made at the same time as the balance and positions.
+ * Settled positions show their result: won and paid, lost, or refunded (voided market).
  * Events: `predyx-market-select` { marketId, market }, `predyx-order-cancelled` { orderId,
  * refundSats }, `predyx-auth-required`.
  * Slots: `logo`, `actions`.
@@ -212,6 +216,16 @@ export class PredyxPortfolio extends KitElement {
     if (this.timer) clearTimeout(this.timer);
   }
 
+  protected override onSessionReset(): void {
+    if (this.timer) clearTimeout(this.timer);
+    this.seq++;
+    this.ticks = 0;
+    this.confirming = null;
+    this.cancelling = null;
+    this.announcement = null;
+    this.data = { state: 'idle' };
+  }
+
   protected override onKitChanged(): void {
     super.onKitChanged();
     void this.load();
@@ -255,6 +269,10 @@ export class PredyxPortfolio extends KitElement {
     if (!quiet || this.data.state !== 'ready') this.data = { state: 'loading' };
     const api = this.api;
     try {
+      // Open orders in every market, paged, read at the same time as the rest (as Predyx's own
+      // site does: one list across markets, not a call per market).
+      const paged = readOpenOrders(api);
+      paged.catch(() => undefined);
       const [me, pos, list] = await Promise.all([
         api.me(),
         api.positions({ status: 'all', limit: 100 }),
@@ -265,23 +283,14 @@ export class PredyxPortfolio extends KitElement {
       // Markets the list did not include (older pages) are read one by one.
       const missing = [...new Set(positions.map((p) => p.marketId))].filter((id) => !markets.has(id));
       for (const r of await pool(missing, 4, (id) => api.market(id))) if (r.status === 'fulfilled') markets.set(r.value.marketId, r.value);
-      const priceIds = [...new Set(positions.map((p) => p.marketId))].filter((id) => markets.get(id)?.status !== 'resolved');
+      const priceIds = [...new Set(positions.map((p) => p.marketId))].filter((id) => { const m = markets.get(id); return !m || !isSettled(m); });
       const prices = new Map<string, Prices>();
       // one bulk request for every position's market (shared feed)
       for (const r of await Promise.allSettled(priceIds.map((id) => this.kit.feed.get(id)))) if (r.status === 'fulfilled') prices.set(r.value.marketId, r.value);
-      // Open orders in every market, paged (one or two requests); an older backend that only
-      // answers per market falls back to reading the markets one by one.
-      let orders: Order[] = [];
-      let ordersPartial = false;
-      try {
-        for (let page = 1; page <= 20; page++) {
-          const r = await api.openOrders({ page, limit: 50 });
-          if (r.page === undefined && page === 1) throw new Error('per-market backend');
-          orders.push(...(r.orders ?? []).filter(isOpenOrder));
-          if (!r.hasMore) break;
-          if (page === 20) ordersPartial = true;
-        }
-      } catch {
+      let { orders, partial: ordersPartial } = await paged;
+      if (!orders) {
+        // Only a backend without the paged read (an older handler answers per market): the
+        // markets are checked one by one, at most `max-order-markets` of them.
         orders = [];
         const orderIds = [...new Set([...positions.map((p) => p.marketId), ...[...markets.values()].filter((m) => m.status === 'open').map((m) => m.marketId)])];
         const checked = orderIds.slice(0, Math.max(1, this.maxOrderMarkets));
@@ -332,7 +341,8 @@ export class PredyxPortfolio extends KitElement {
 
   private priceFor(d: Data, marketId: string, outcomeId: string | null): number | null {
     const m = d.markets.get(marketId);
-    if (m?.status === 'resolved') return m.winningOutcomeId === outcomeId ? 1 : 0;
+    if (m && isResolved(m)) return m.winningOutcomeId === outcomeId ? 1 : 0;
+    if (m && isVoided(m)) return null;
     const prices = d.prices.get(marketId);
     if (!prices || !outcomeId) return null;
     const row = prices.outcomes.find((o) => o.outcomeId === outcomeId);
@@ -361,8 +371,27 @@ export class PredyxPortfolio extends KitElement {
 
   /** What the shares pay if they win, after the win fee and the 1 sat (Predyx's payout rule). */
   private winPayout(m: Market | undefined, shares: number): bigint {
-    const win = (m?.fees?.winBps ?? 0) / 10_000;
-    return BigInt(Math.max(0, Math.floor(shares - Math.floor(shares * win) - 1)));
+    return winPayoutSats(m, shares);
+  }
+
+  /** Whether a settled position won: the bridge's `winner`, else from the market's winner. */
+  private won(m: Market | undefined, p: Position): boolean {
+    if (typeof p.winner === 'boolean') return p.winner;
+    if (!m) return false;
+    const no = m.outcomes.find((o) => o.noOutcomeId === p.outcomeId);
+    return no ? no.outcomeId !== m.winningOutcomeId : p.outcomeId === m.winningOutcomeId;
+  }
+
+  /** A settled position's result: won (and paid), lost, or refunded (voided market). */
+  private result(m: Market | undefined, p: Position) {
+    if (m && isVoided(m)) {
+      const back = p.costBasisSats != null ? BigInt(p.costBasisSats) : BigInt(p.boughtSats || '0') - BigInt(p.soldSats || '0');
+      return html`<span class="muted" part="result">${this.t('portfolio.status.refunded')}${back > 0n ? html` · ${this.money(back)}` : nothing}</span>`;
+    }
+    const won = this.won(m, p);
+    return won
+      ? html`<span class="pos" part="result">${this.t('portfolio.status.won')} · ${this.t('portfolio.paid', { amount: this.money(this.winPayout(m, Number(p.shares))) })}</span>`
+      : html`<span class="muted" part="result">${this.t('portfolio.status.lost')}</span>`;
   }
 
   override render() {
@@ -388,7 +417,7 @@ export class PredyxPortfolio extends KitElement {
     if (!d) return html`<div class="state" part="signed-out"><p>${this.t('portfolio.signIn')}</p></div>`;
     let value = 0n;
     let cost = 0n;
-    const settled = (p: Position) => !!p.marketResolved || d.markets.get(p.marketId)?.status === 'resolved';
+    const settled = (p: Position) => !!p.marketResolved || isSettledIn(d.markets.get(p.marketId));
     const open = d.positions.filter((p) => !settled(p));
     for (const p of open) {
       value += this.valueOf(d, p);
@@ -433,7 +462,7 @@ export class PredyxPortfolio extends KitElement {
   }
 
   private renderPositions(d: Data) {
-    const settled = (p: Position) => !!p.marketResolved || d.markets.get(p.marketId)?.status === 'resolved';
+    const settled = (p: Position) => !!p.marketResolved || isSettledIn(d.markets.get(p.marketId));
     const q = this.search.trim().toLocaleLowerCase(this.loc);
     const list = d.positions.filter(
       (p) => (this.filter === 'all' || (this.filter === 'resolved') === settled(p)) && (!q || (d.markets.get(p.marketId)?.title ?? '').toLocaleLowerCase(this.loc).includes(q)),
@@ -457,19 +486,22 @@ export class PredyxPortfolio extends KitElement {
           const m = d.markets.get(p.marketId);
           const shares = Number(p.shares);
           const price = this.priceFor(d, p.marketId, p.outcomeId);
-          const value = this.valueOf(d, p);
+          const over = settled(p);
+          // resolved: what the shares were paid (1 sat each minus the win fee and the 1 sat payout fee)
+          const paidOut = over && m && isResolved(m) ? (this.won(m, p) ? this.winPayout(m, shares) : 0n) : null;
+          const value = paidOut ?? this.valueOf(d, p);
           const cost = p.costBasisSats ? BigInt(p.costBasisSats) : null;
           // Average price: from the cost basis when given (1 share pays 1 sat), else the field.
           const avg = cost !== null && shares > 0 ? Number(cost) / shares : typeof p.averagePrice === 'number' && p.averagePrice <= 1 ? p.averagePrice : null;
-          const pnl = p.pnlSats != null ? BigInt(p.pnlSats) : cost !== null && price !== null ? value - cost : null;
+          const pnl = m && isVoided(m) ? null : paidOut !== null && cost !== null ? paidOut - cost : p.pnlSats != null ? BigInt(p.pnlSats) : cost !== null && price !== null ? value - cost : null;
           return html`<tr>
-            <td class="first">${this.marketLink(m, p.marketId)} ${m?.status === 'resolved' ? html`<span class="badge resolved">${this.t('portfolio.resolved')}</span>` : nothing}</td>
+            <td class="first">${this.marketLink(m, p.marketId)} ${m && isVoided(m) ? html`<span class="badge voided">${this.t('portfolio.voided')}</span>` : over ? html`<span class="badge resolved">${this.t('portfolio.resolved')}</span>` : nothing}</td>
             <td data-label=${this.t('portfolio.outcome')}>${this.outcomeTitle(m, p.outcomeId)}</td>
             <td class="r num" data-label=${this.t('portfolio.shares')}>${this.shares(shares)}</td>
             <td class="r num" data-label=${this.t('portfolio.avgPrice')}>${this.price(avg)}</td>
             <td class="r num" data-label=${this.t('portfolio.price')}>${this.price(price)}</td>
             <td class="r num" data-label=${this.t('portfolio.value')}>${price === null ? '—' : this.money(value)}</td>
-            <td class="r num" data-label=${this.t('portfolio.toWin')}>${m?.status === 'resolved' ? html`<span class=${price === 1 ? 'pos' : 'muted'}>${this.t(price === 1 ? 'portfolio.status.won' : 'portfolio.status.lost')}</span>` : this.money(this.winPayout(m, shares))}</td>
+            <td class="r num" data-label=${this.t('portfolio.toWin')}>${over ? this.result(m, p) : this.money(this.winPayout(m, shares))}</td>
             <td class="r num ${pnl === null ? '' : pnl >= 0n ? 'pos' : 'neg'}" data-label=${this.t('portfolio.pnl')}>${pnl === null ? '—' : html`${this.money(pnl, { signed: true })}${cost && cost > 0n ? html`<span class="small"> (${pnl >= 0n ? '+' : '−'}${Math.abs((Number(pnl) / Number(cost)) * 100).toLocaleString(this.loc, { maximumFractionDigits: 1 })}%)</span>` : nothing}`}</td>
           </tr>`;
         })}
@@ -519,6 +551,42 @@ export class PredyxPortfolio extends KitElement {
         </tbody>
       </table></div>
       ${partial}`;
+  }
+}
+
+const isSettledIn = (m: Market | undefined): boolean => !!m && isSettled(m);
+
+/** Whether a backend answers the paged open-orders read (remembered per request layer). */
+const pagedSupport = new WeakMap<PredyxApi, boolean>();
+
+/**
+ * The user's open orders in every market, a page of 50 at a time (up to 20 pages). `orders` is
+ * null only when the backend has no paged read (answers without `page`, or 400 / 404): then the
+ * caller checks markets one by one. Any other failure (busy, network) is not retried market by
+ * market: the list comes back partial.
+ */
+async function readOpenOrders(api: PredyxApi): Promise<{ orders: Order[] | null; partial: boolean }> {
+  if (pagedSupport.get(api) === false) return { orders: null, partial: false };
+  const orders: Order[] = [];
+  try {
+    for (let page = 1; page <= 20; page++) {
+      const r = await api.openOrders({ page, limit: 50 });
+      if (r.page === undefined && page === 1) {
+        pagedSupport.set(api, false);
+        return { orders: null, partial: false };
+      }
+      pagedSupport.set(api, true);
+      orders.push(...(r.orders ?? []).filter(isOpenOrder));
+      if (!r.hasMore) return { orders, partial: false };
+    }
+    return { orders, partial: true };
+  } catch (error) {
+    if (error instanceof KitError && error.isAuth) throw error;
+    if (error instanceof KitError && (error.status === 400 || error.status === 404) && !pagedSupport.get(api)) {
+      pagedSupport.set(api, false);
+      return { orders: null, partial: false };
+    }
+    return { orders, partial: true };
   }
 }
 

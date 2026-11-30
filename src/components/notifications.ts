@@ -164,6 +164,12 @@ export class PredyxNotifications extends KitElement {
     document.removeEventListener('predyx-order-cancelled', this.onCancelled);
   }
 
+  /** Another user signed in: the previous user's toasts and holdings go. */
+  protected override onSessionReset(): void {
+    this.toasts = [];
+    this.held = null;
+  }
+
   protected override get wantsSiteEvents(): boolean {
     return true;
   }

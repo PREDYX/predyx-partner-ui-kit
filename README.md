@@ -52,7 +52,8 @@ Routes the handler serves (all under the mount path):
 | `GET /markets/:id/trades?limit=` | recent trades on the market page |
 | `GET /markets/:id/quote?outcomeId=&side=buy\|sell&amountSats=` (or `shares=` for a sell) | every trade estimate |
 | `GET /categories` | category chips and tiles |
-| `GET /me`, `GET /me/positions`, `GET /me/orders[?marketId=]`, `GET /me/transactions` | account elements |
+| `GET /me`, `GET /me/positions`, `GET /me/transactions` | account elements. An order lock or release in the transactions carries `lockedSats` (the amount moved between available and locked) and its market when known. |
+| `GET /me/orders?marketId=`, `GET /me/orders?page=&limit=` | one market's orders; open orders in every market, a page at a time (the portfolio reads this in one paged call, not market by market) |
 | `POST /trades`, `POST /orders`, `DELETE /orders/:id?marketId=` | trade panel, cancel buttons (`allowTrading: false` turns them off). After each, the handler drops that market's cached reads, so the next read is fresh. |
 
 Optional: **`GET /events`** (server-sent events, event name `predyx`, data `{ type, occurredAt, data }`) for live account events: balance changes, fills, payouts, market resolved or paused. The SDK handler does not serve it: relay the SDK's partner event stream (`openEventStream`, or the feed or webhooks) and send each browser only its own user's events plus `market.*` events. Turn it on with `configure({ events: true })`. Without it the elements refresh after the user's own orders and on the polling cadence.
@@ -93,7 +94,25 @@ configure({
 | `minTradeSats` | `100` | Smallest market buy. |
 | `events` | off | `true` for `GET <baseUrl>/events`, or `{ url }`. |
 
-Without JavaScript, `<predyx-config>` takes the same settings as attributes: `base-url`, `locale`, `unit-code`, `unit-rate`, `unit-decimals`, `unit-symbol`, `publishable-key`, `stream-url`, `poll-ms`, `price-format`, `events`, `theme`, `strings` (JSON). For live prices it then needs socket.io-client's global build on `window.io`.
+Without JavaScript, `<predyx-config>` takes the same settings as attributes: `base-url`, `locale`, `unit-code`, `unit-rate`, `unit-decimals`, `unit-symbol`, `publishable-key`, `stream-url`, `poll-ms`, `price-format`, `events`, `theme`, `strings` (JSON), `user-key` (see [Sign-in](#sign-in-sign-out-and-switching-users)). For live prices it then needs socket.io-client's global build on `window.io`.
+
+## Sign-in, sign-out and switching users
+
+The kit keeps the signed-in user's reads (balance, positions, orders, transactions, notifications) and one per-user event connection (`GET <baseUrl>/events`). When the user on your site changes without a page load (sign-out, another sign-in, an account switcher in a single-page app), tell the kit:
+
+```js
+import { resetSession, setSessionUser } from '@predyx/partner-ui-kit';
+
+await signOut(); // your own call; your session cookie changes
+resetSession(); // or resetSession(newUserId), or resetSession(null) when signed out
+
+// or, on every route change: resets only when the user differs from the last one
+setSessionUser(currentUser?.id ?? null);
+```
+
+`resetSession()` forgets every per-user read (requests still in flight for the previous user are not handed to the new one), closes the per-user event connection and opens it again with the new cookie, and makes every element on the page drop the previous user's data at once and load again. Nothing is remounted; public data (prices, the price stream, your unit and strings) is kept.
+
+With a key, `resetSession(userKey)` records the user and does nothing when called again with the same key; without a key it always resets. To tell the kit who is signed in on every route change instead, call `setSessionUser(userKey)`: the first call only records the user, the same user again does nothing, another user resets. Without JavaScript, set `user-key` on `<predyx-config>` (the user's id or any value that changes with the user, empty when signed out); it works like `setSessionUser`. In React, pass `userKey` to `<PredyxProvider>` (see the React package). A site that reloads the page on sign-in and sign-out needs none of this.
 
 ## Publishable key and price stream
 
@@ -134,18 +153,18 @@ Attributes: `market-id`, `variant` (`default`, `quick`, `spark`, `featured`, `ro
 
 ### `<predyx-market>`: market page
 
-Attributes: `market-id` (required), `outcome-id`, `period` (`15m`, `1d` default, `1w`, `1m`, `1y`, `all`), `no-trade`, `no-book`. Shows outcomes with live prices, the chart, the order book (CLOB markets), recent trades, the description and fees, and the trade panel (a bottom bar and sheet on phones). Events: `predyx-outcome-select`, `predyx-market-loaded` `{ market }`, `predyx-book-select` `{ marketId, outcomeId, price, side }` (cancelable), plus the trade panel's events. Slots: `logo`, `aside`.
+Attributes: `market-id` (required), `outcome-id`, `period` (`15m`, `1d` default, `1w`, `1m`, `1y`, `all`), `no-trade`, `no-book`. Shows outcomes with live prices, the chart, the order book (CLOB markets), recent trades, the description and fees, and the trade panel (a bottom bar and sheet on phones). Once resolved, the winner is marked and the chart ends on the result (it opens on `all`); a voided market (status `voided`, or `resolved` without a winner from older bridges) shows a Voided badge and its last prices greyed out. Events: `predyx-outcome-select`, `predyx-market-loaded` `{ market }`, `predyx-book-select` `{ marketId, outcomeId, price, side }` (cancelable), plus the trade panel's events. Slots: `logo`, `aside`.
 
 ### `<predyx-trade>`: trade panel
 
-Attributes: `market-id`, `outcome-id`, `side` (`buy`, `sell`), `kind` (`market`, `limit`, `stopLimit`, `stopMarket`). Properties: `market`, `livePrices`; method `prefill({ side, price })`. Users always enter **amounts in your unit**, never shares. Every market-order estimate comes from your server's quote route (order-book depth, the curve and fees): "You pay", "You get N shares", average price, price impact, fee, payout if it wins. Limit and stop orders are offered on CLOB markets only; LMSR markets show no order-type selector. Events: `predyx-order-placed` `{ marketId, outcomeId, kind, side, request, result }`, `predyx-order-error` `{ error, code }`, `predyx-auth-required`, `predyx-outcome-change` `{ outcomeId }`.
+Attributes: `market-id`, `outcome-id`, `side` (`buy`, `sell`), `kind` (`market`, `limit`, `stopLimit`, `stopMarket`). Properties: `market`, `livePrices`; method `prefill({ side, price })`. Users always enter **amounts in your unit**, never shares. Every market-order estimate comes from your server's quote route (order-book depth, the curve and fees): "You pay", "You get N shares", average price, price impact, fee, payout if it wins. Limit and stop orders are offered on CLOB markets only; LMSR markets show no order-type selector. A paused market keeps its last prices and says trading is paused. A resolved or voided market shows its result in place of the ticket: "Resolved: <outcome> won" (or that every stake was refunded), the date, and for a signed-in user what they held, what was paid or refunded and whether they won (a winning share pays 1 sat minus the market's `fees.winBps` win fee and Predyx's 1 sat payout fee). Events: `predyx-order-placed` `{ marketId, outcomeId, kind, side, request, result }`, `predyx-order-error` `{ error, code }`, `predyx-auth-required`, `predyx-outcome-change` `{ outcomeId }`.
 
 ### Account and other elements
 
 | Element | Attributes | Events |
 |---|---|---|
 | `<predyx-orders>` | `market-id`, `heading`, `no-header`, `max` | `predyx-order-cancelled` `{ orderId, marketId, refundSats }` |
-| `<predyx-portfolio>` | `tab` (`positions`, `orders`), `filter` (`open`, `resolved`, `all`), `market-href`, `max-order-markets` | `predyx-market-select`, `predyx-order-cancelled`, `predyx-auth-required` |
+| `<predyx-portfolio>` | `tab` (`positions`, `orders`), `filter` (`open`, `resolved`, `all`), `market-href`, `max-order-markets` (only for an older handler without the paged `GET /me/orders`) | `predyx-market-select`, `predyx-order-cancelled`, `predyx-auth-required` |
 | `<predyx-portfolio-summary>` | `href`, `market-href`, `sign-in-href`, `max` | |
 | `<predyx-balance>` | `href`, `sign-in-href`, `refresh-ms`, `label` | |
 | `<predyx-categories>` | `layout` (`tiles`, `chips`), `href` (`{category}`), `all-href`, `current`, `max`, `heading`, `no-header` | `predyx-category-select` `{ category }` (cancelable) |
@@ -153,6 +172,8 @@ Attributes: `market-id`, `outcome-id`, `side` (`buy`, `sell`), `kind` (`market`,
 | `<predyx-notifications>` | `max`, `duration` (ms, 0 = until closed), `market-href`, `position` (`bottom-right`, `bottom-left`, `top-right`, `top-left`) | |
 | `<predyx-chart>` | `label`, `empty-text`, `price-format`; property `series` | |
 | `<predyx-config>` | see Configure | |
+
+Lists, cards and the portfolio never offer Buy on a resolved or voided market: they show Resolved with the winner, or Voided. Settled positions show their result: won and what was paid, lost, or refunded (voided).
 
 After the user's own order or cancel, every element that shows affected data (balance, positions, open orders, the order book, recent trades, volume and traders) reads it again at once and once more shortly after (in case the fill was still settling), with or without the live stream.
 

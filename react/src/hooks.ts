@@ -17,7 +17,8 @@ export interface Resource<T> {
  */
 function useKitResource<T>(read: ((kit: Kit) => Promise<T>) | null, key: string, account: boolean): Resource<T> {
   const { kit, revision } = usePredyx();
-  const [state, setState] = useState<{ data: T | null; loading: boolean; error: unknown }>({ data: null, loading: !!read, error: null });
+  // `session`: the kit session (signed-in user) the data was read for.
+  const [state, setState] = useState<{ data: T | null; loading: boolean; error: unknown; session?: number }>({ data: null, loading: !!read, error: null });
   const readRef = useRef(read);
   readRef.current = read;
   const seq = useRef(0);
@@ -28,7 +29,7 @@ function useKitResource<T>(read: ((kit: Kit) => Promise<T>) | null, key: string,
     const mine = ++seq.current;
     setState((s) => ({ ...s, loading: true }));
     r(kit).then(
-      (data) => mine === seq.current && setState({ data, loading: false, error: null }),
+      (data) => mine === seq.current && setState({ data, loading: false, error: null, session: kit.session }),
       (error: unknown) => mine === seq.current && setState((s) => ({ data: s.data, loading: false, error })),
     );
   }, [kit]);
@@ -55,7 +56,10 @@ function useKitResource<T>(read: ((kit: Kit) => Promise<T>) | null, key: string,
     };
   }, [account, kit, run]);
 
-  return { ...state, refresh: run };
+  // Another user signed in (resetSession / the provider's userKey): the previous user's data is
+  // never returned, from the very render the new session arrives in, not when the new read answers.
+  if (kit && state.session !== undefined && state.session !== kit.session) return { data: null, loading: !!read, error: null, refresh: run };
+  return { data: state.data, loading: state.loading, error: state.error, refresh: run };
 }
 
 /** A 401 from your server means "not signed in": data null, no error. */

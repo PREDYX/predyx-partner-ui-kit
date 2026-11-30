@@ -1,6 +1,8 @@
-import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from 'react';
 import type { ApiOptions, IoLike, Kit, KitOptions, PriceFormat, SiteEventsOption, StringOverrides, ThemeInput, UnitConfig } from '@predyx/partner-ui-kit';
-import { applyOptions, isBrowser, kitIfLoaded, loadKit, setPendingOptions } from './kit.js';
+import { applyOptions, applyUserKey, isBrowser, kitIfLoaded, loadKit, setPendingOptions } from './kit.js';
+
+const useIsoLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
 export interface PredyxProviderProps {
   /** Publishable key from the partner panel (`pub_` + 24 hex). Without it prices are polled. */
@@ -27,6 +29,14 @@ export interface PredyxProviderProps {
   minTradeSats?: number;
   /** Anything else `configure()` takes; the named props win. */
   options?: KitOptions;
+  /**
+   * The signed-in user on your site: their id, or any value that changes with the user (`null`
+   * when signed out). When it changes, the kit forgets the previous user's reads, reopens the
+   * per-user event connection, and every element and hook drops the previous user's balance,
+   * positions, orders, transactions and notifications and loads again (see `resetSession()`).
+   * No remount needed. Leave it out if your site reloads the page on sign-in and sign-out.
+   */
+  userKey?: string | number | null;
   children?: ReactNode;
 }
 
@@ -58,7 +68,7 @@ function fnId(f: (...a: unknown[]) => unknown): number {
  * every render.
  */
 export function PredyxProvider(props: PredyxProviderProps) {
-  const { children, publishableKey, io, streamUrl, pollMs, baseUrl, api, unit, locale, priceFormat, theme, events, strings, minTradeSats, options } = props;
+  const { children, publishableKey, io, streamUrl, pollMs, baseUrl, api, unit, locale, priceFormat, theme, events, strings, minTradeSats, options, userKey } = props;
   const key = optionsKey([publishableKey, io, streamUrl, pollMs, baseUrl, api, unit, locale, priceFormat, theme, events, strings, minTradeSats, options]);
   const opts = useMemo<KitOptions>(() => {
     const stream = { ...(options?.stream ?? {}) };
@@ -112,6 +122,12 @@ export function PredyxProvider(props: PredyxProviderProps) {
       off?.();
     };
   }, [opts, key]);
+
+  // The signed-in user. Before paint (a layout effect in the browser), so the previous user's
+  // data is never shown for a frame; idempotent for the same key (StrictMode, re-renders).
+  useIsoLayoutEffect(() => {
+    if (isBrowser()) applyUserKey(userKey === undefined ? undefined : (userKey ?? null));
+  }, [userKey]);
 
   return <Ctx.Provider value={state}>{children}</Ctx.Provider>;
 }

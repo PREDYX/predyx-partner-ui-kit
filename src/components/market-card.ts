@@ -1,5 +1,5 @@
 import { css, html, nothing, svg } from 'lit';
-import { liveStats, liveStatus, outcomeChange } from '../core/market-state.js';
+import { isResolved, isSettled, isVoided, liveStats, liveStatus, outcomeChange, settledAt, winnerOf } from '../core/market-state.js';
 import { marketOf, type SiteEvent } from '../core/site-events.js';
 import type { Market, Prices } from '../core/types.js';
 import { watchlist } from '../core/watchlist.js';
@@ -249,6 +249,14 @@ export class PredyxMarketCard extends KitElement {
         display: block;
         height: 100%;
         transition: width 0.4s;
+      }
+      .bars.void .n,
+      .bars.void .p {
+        color: var(--p-muted);
+      }
+      .bars.void .track span {
+        background: var(--p-muted) !important;
+        opacity: 0.45;
       }
       .bar-row .p {
         font-family: var(--p-font-mono);
@@ -544,7 +552,8 @@ export class PredyxMarketCard extends KitElement {
     if (!m) return;
     this.syncWatched();
     if (this.prices) this.livePrices = this.prices;
-    else if (m.status !== 'resolved') {
+    // a resolved market shows its final prices (1 and 0); a voided one keeps its last prices
+    else if (!isResolved(m)) {
       try {
         // shared feed: every card on the page that needs a price gets it in one bulk request
         const p = await this.kit.feed.get(m.marketId);
@@ -555,7 +564,7 @@ export class PredyxMarketCard extends KitElement {
     }
     this.goLive(m);
     // The 1-day change comes with the prices; the day's chart only for the spark line.
-    const wantsSpark = m.type === 'binary' && m.status !== 'resolved' && this.variant === 'spark';
+    const wantsSpark = m.type === 'binary' && !isSettled(m) && this.variant === 'spark';
     if (wantsSpark && this.sparkFor !== m.marketId) this.whenVisible(() => void this.loadSpark(m, seq));
   }
 
@@ -587,7 +596,7 @@ export class PredyxMarketCard extends KitElement {
 
   private priceOf(outcomeId: string): number | null {
     const m = this.m;
-    if (m?.status === 'resolved') return m.winningOutcomeId === outcomeId ? 1 : 0;
+    if (m && isResolved(m)) return m.winningOutcomeId === outcomeId ? 1 : 0;
     const p = this.livePrices?.outcomes?.find((o) => o.outcomeId === outcomeId);
     return p?.price ?? null;
   }
@@ -688,7 +697,7 @@ export class PredyxMarketCard extends KitElement {
   }
 
   private renderDelta(m: Market, outcomeId?: string) {
-    if (this.noChange || m.status === 'resolved') return nothing;
+    if (this.noChange || isSettled(m)) return nothing;
     const c = this.changeOf(m, outcomeId);
     if (c === null || Math.abs(c.value) < 0.0005) return nothing;
     const d = c.value;
@@ -697,7 +706,7 @@ export class PredyxMarketCard extends KitElement {
 
   private renderChance(m: Market) {
     const first = m.outcomes[0];
-    if (m.type !== 'binary' || !first || m.status === 'resolved') return nothing;
+    if (m.type !== 'binary' || !first || isSettled(m)) return nothing;
     return html`<div class="chance" part="chance"><span class="big num">${this.price(this.priceOf(first.outcomeId))}</span><span class="lbl">${this.t('card.chance', { outcome: first.title })}</span>${this.renderDelta(m)}</div>`;
   }
 
@@ -710,15 +719,16 @@ export class PredyxMarketCard extends KitElement {
   private renderBars(m: Market, max: number) {
     const rows = this.ranked(m);
     const shown = rows.slice(0, max);
-    return html`<div class="bars" part="outcomes">
+    // voided: the last prices, greyed out
+    return html`<div class="bars ${isVoided(m) ? 'void' : ''}" part="outcomes">
       ${shown.map(({ o, i, price }) => {
         const other = /^other$/i.test(o.title);
         const color = other ? 'var(--p-muted)' : m.type === 'binary' ? seriesColor(i) : seriesColor(0);
-        const won = m.status === 'resolved' && m.winningOutcomeId === o.outcomeId;
+        const won = isResolved(m) && m.winningOutcomeId === o.outcomeId;
         return html`<div class="bar-row ${other ? 'other' : ''}">
           <span class="n ${won ? 'win' : ''}" title=${o.title}>${won ? '✓ ' : ''}${o.title}</span>
           <span class="track" aria-hidden="true"><span style="width:${Math.round((price ?? 0) * 100)}%;background:${color}"></span></span>
-          <span class="p num">${this.price(price)}${m.type === 'multiple' && m.status !== 'resolved' ? this.renderDelta(m, o.outcomeId) : nothing}</span>
+          <span class="p num">${this.price(price)}${m.type === 'multiple' && !isSettled(m) ? this.renderDelta(m, o.outcomeId) : nothing}</span>
         </div>`;
       })}
       ${rows.length > shown.length ? html`<span class="muted small">${this.t('markets.more', { n: rows.length - shown.length })}</span>` : nothing}
@@ -727,12 +737,22 @@ export class PredyxMarketCard extends KitElement {
 
   /** Ended markets: the winner, voided, or waiting for resolution. */
   private renderEnded(m: Market) {
-    if (m.status === 'resolved') {
-      const w = m.outcomes.find((o) => o.outcomeId === m.winningOutcomeId);
-      return html`<div class="ended" part="ended">${w ? html`${this.t('card.resolvedTo', { outcome: '' })}<b>${w.title}</b>` : this.t('card.voided')}</div>`;
+    if (isVoided(m)) return html`<div class="ended muted" part="ended">${this.t('card.voided')}</div>`;
+    if (isResolved(m)) {
+      const w = winnerOf(m);
+      return html`<div class="ended" part="ended">${this.t('card.resolvedTo', { outcome: '' })}<b>${w?.title ?? '—'}</b></div>`;
     }
     if (m.status === 'closed') return html`<div class="ended muted" part="ended">${(m as Market & { voided?: boolean }).voided ? this.t('card.voided') : this.t('card.awaiting')}</div>`;
     return null;
+  }
+
+  /** The footer's time: when it ends or ended; for a settled market the date of the result, if known. */
+  private renderWhen(m: Market, ended: boolean | '' | null) {
+    if (isSettled(m)) {
+      const at = settledAt(m);
+      return at ? html`<span>${this.t('market.settledOn', { date: this.date(at) })}</span>` : nothing;
+    }
+    return m.endTime ? html`<span>${this.t(ended ? 'markets.ended' : 'markets.ends', { when: this.relative(m.endTime) })}</span>` : nothing;
   }
 
   private renderDefault(m: Market) {
@@ -742,7 +762,7 @@ export class PredyxMarketCard extends KitElement {
       ${this.renderEnded(m) ?? nothing}
       <div class="foot">
         <span>${this.t('markets.traders', { n: liveStats(m, this.livePrices).traderCount })}</span>
-        ${m.endTime ? html`<span>${this.t(ended ? 'markets.ended' : 'markets.ends', { when: this.relative(m.endTime) })}</span>` : nothing}
+        ${this.renderWhen(m, ended)}
       </div>
     </article>`;
   }
@@ -808,14 +828,14 @@ export class PredyxMarketCard extends KitElement {
 
   private renderFeatured(m: Market) {
     const url = this.marketUrl(m);
-    const meta = [m.categories[0] ? capitalize(m.categories[0]) : null, this.t('card.volume', { amount: this.money(m.volumeSats, { compact: true }) }), m.endTime ? this.t('markets.ends', { when: this.date(m.endTime) }) : null].filter(Boolean).join(' · ');
+    const meta = [m.categories[0] ? capitalize(m.categories[0]) : null, this.t('card.volume', { amount: this.money(m.volumeSats, { compact: true }) }), isSettled(m) ? (settledAt(m) ? this.t('market.settledOn', { date: this.date(settledAt(m)!) }) : null) : m.endTime ? this.t('markets.ends', { when: this.date(m.endTime) }) : null].filter(Boolean).join(' · ');
     return html`<article class="card c" part="card">
       <div class="hero-meta"><span class="flag">${this.t('card.featured')}</span><span>${meta}</span>${this.badge(m)}<span style="flex:1"></span>${this.watchButton(m)}</div>
       ${this.renderTitle(m)} ${m.type === 'binary' ? this.renderChance(m) : nothing} ${this.renderBars(m, this.maxOutcomes ?? 4)} ${this.renderEnded(m) ?? nothing}
       <div class="actions">
         ${url
-          ? html`<a class="btn primary" part="trade" href=${url} @click=${(e: Event) => this.selectMarket(e, m)}>${this.t('card.trade')}</a>`
-          : html`<button type="button" class="btn primary" part="trade" @click=${(e: Event) => this.selectMarket(e, m)}>${this.t('card.trade')}</button>`}
+          ? html`<a class="btn ${isSettled(m) ? '' : 'primary'}" part="trade" href=${url} @click=${(e: Event) => this.selectMarket(e, m)}>${this.t(isSettled(m) ? 'card.view' : 'card.trade')}</a>`
+          : html`<button type="button" class="btn ${isSettled(m) ? '' : 'primary'}" part="trade" @click=${(e: Event) => this.selectMarket(e, m)}>${this.t(isSettled(m) ? 'card.view' : 'card.trade')}</button>`}
         <slot name="actions"></slot>
       </div>
     </article>`;

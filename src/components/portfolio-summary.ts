@@ -145,6 +145,12 @@ export class PredyxPortfolioSummary extends KitElement {
     if (this.timer) clearTimeout(this.timer);
   }
 
+  protected override onSessionReset(): void {
+    if (this.timer) clearTimeout(this.timer);
+    this.seq++;
+    this.data = { state: 'idle' };
+  }
+
   protected override onKitChanged(): void {
     super.onKitChanged();
     void this.load();

@@ -9,6 +9,7 @@ import {
   PredyxProvider,
   PredyxTrade,
   loadKit,
+  resetSession,
   useBalance,
   useFeedMode,
   useFormat,
@@ -206,5 +207,56 @@ describe('hooks', () => {
     expect(result.current.data).toBeNull();
     expect(result.current.signedIn).toBe(false);
     expect(result.current.error).toBeNull();
+  });
+});
+
+describe('session reset', () => {
+  it('a new userKey drops the previous user from hooks and elements and loads the new one, without a remount', async () => {
+    let available = '2000';
+    const user = { key: 'alice' as string | null };
+    const Wrapper = ({ children }: { children: ReactNode }) => (
+      <PredyxProvider baseUrl="/api/predyx" api={{ fetch: server({ available: () => available }) }} pollMs={0} locale="en" userKey={user.key}>
+        {children}
+      </PredyxProvider>
+    );
+    const seen: Array<string | null> = [];
+    const { result, rerender } = renderHook(
+      () => {
+        const b = useBalance();
+        seen.push(b.data);
+        return b;
+      },
+      { wrapper: Wrapper },
+    );
+    await waitFor(() => expect(result.current.data).toBe('2000'));
+    const session = getKit().session;
+    available = '700';
+    user.key = 'bob';
+    seen.length = 0;
+    rerender();
+    await waitFor(() => expect(result.current.data).toBe('700'));
+    expect(getKit().session).toBe(session + 1);
+    // the balance went blank, and never showed alice's again once bob's session started
+    expect(seen).toContain(null);
+    expect(seen.slice(seen.indexOf(null))).not.toContain('2000');
+  });
+
+  it('the same userKey on every render does not reset anything', async () => {
+    const Wrapper = wrapper(server(), { userKey: 'alice' });
+    const { result, rerender } = renderHook(() => useBalance(), { wrapper: Wrapper });
+    await waitFor(() => expect(result.current.data).toBe('2000'));
+    const session = getKit().session;
+    rerender();
+    rerender();
+    expect(getKit().session).toBe(session);
+  });
+
+  it('resetSession() resets the loaded kit for code outside the provider', async () => {
+    const { result } = renderHook(() => useBalance(), { wrapper: wrapper(server()) });
+    await waitFor(() => expect(result.current.data).toBe('2000'));
+    const session = getKit().session;
+    act(() => resetSession());
+    expect(getKit().session).toBe(session + 1);
+    await waitFor(() => expect(result.current.data).toBe('2000'));
   });
 });

@@ -29,6 +29,7 @@ export const en = {
   'status.paused': 'Paused',
   'status.closed': 'Closed',
   'status.resolved': 'Resolved',
+  'status.voided': 'Voided',
 
   'markets.title': 'Markets',
   'markets.search': 'Search markets',
@@ -66,6 +67,7 @@ export const en = {
   'market.chance': 'chance',
   'market.about': 'About',
   'market.endTime': 'End date',
+  'market.settledOn': 'Settled {date}',
   'market.volume': 'Volume',
   'market.traders': 'Traders',
   'market.winner': 'Winner',
@@ -118,6 +120,17 @@ export const en = {
   'trade.rejected': 'Order rejected: {reason}',
   'trade.signIn': 'Sign in to trade.',
   'trade.closed': 'This market is not open for trading.',
+  'trade.paused': 'Trading is paused. It resumes when the market reopens.',
+  'trade.settled.resolved': 'Resolved: {outcome} won',
+  'trade.settled.voided': 'This market was voided. Every stake was refunded.',
+  'trade.settled.on': 'On {date}',
+  'trade.settled.held': 'You held',
+  'trade.settled.paid': 'Paid to you',
+  'trade.settled.refunded': 'Refunded to you',
+  'trade.settled.won': 'You won',
+  'trade.settled.lost': 'You did not win',
+  'trade.settled.none': 'You held no shares in this market.',
+  'trade.settled.signIn': 'Sign in to see what you held.',
   'trade.frozenOutcome': 'This outcome is frozen.',
   'trade.frozenUser': 'Your account cannot trade right now.',
   'trade.stopHint.buy': 'Triggers when the price rises to the stop price.',
@@ -159,6 +172,7 @@ export const en = {
   'portfolio.cancelledRefund': 'Order cancelled. {amount} returned to your balance.',
   'portfolio.refresh': 'Refresh',
   'portfolio.resolved': 'Resolved',
+  'portfolio.voided': 'Voided',
   'portfolio.frozen': 'Account frozen',
   'portfolio.ordersPartial': 'Open orders are shown for the markets listed here.',
 
@@ -166,6 +180,7 @@ export const en = {
 
   'card.featured': 'Featured',
   'card.trade': 'Trade',
+  'card.view': 'See the result',
   'card.volume': '{amount} vol',
 
   'markets.seeAll': 'See all',
@@ -342,6 +357,8 @@ export const en = {
   'portfolio.search': 'Search positions',
   'portfolio.status.won': 'Won',
   'portfolio.status.lost': 'Lost',
+  'portfolio.status.refunded': 'Refunded',
+  'portfolio.paid': 'Paid {amount}',
 
   'balance.changed': '{amount} since the last update',
 

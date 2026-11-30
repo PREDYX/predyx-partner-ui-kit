@@ -1,9 +1,9 @@
 import { css, html, nothing, type PropertyValues } from 'lit';
-import { liveStatus, msUntilEnd } from '../core/market-state.js';
+import { isSettled, isVoided, liveStatus, msUntilEnd, settledAt, winnerOf, winPayoutSats } from '../core/market-state.js';
 import { KitError, newIdempotencyKey } from '../core/api.js';
 import { isAccountEvent, marketOf, type SiteEvent } from '../core/site-events.js';
 import type { StringKey } from '../core/i18n.js';
-import type { Market, Me, OrderInput, Prices, Quote, SellQuote, TimeInForce, TradeAccepted, TradeInput } from '../core/types.js';
+import type { Market, Me, OrderInput, Position, Prices, Quote, SellQuote, TimeInForce, TradeAccepted, TradeInput } from '../core/types.js';
 import { wholeShares } from '../core/format.js';
 import { primitives, tokens } from '../styles/shared.js';
 import { define, KitElement, type Load } from './base.js';
@@ -25,7 +25,10 @@ export interface OrderPlacedDetail {
 
 /**
  * `<predyx-trade>`: the trade panel. Market, limit, stop-limit and stop-market orders, buy and
- * sell, with live estimates in the display unit and inline validation.
+ * sell, with live estimates in the display unit and inline validation. A paused market keeps its
+ * last prices and says trading is paused. A resolved or voided market shows its result instead of
+ * the ticket: the winner (or that every stake was refunded), the date, and for a signed-in user
+ * what they held, what was paid or refunded to them and whether they won.
  *
  * Attributes: `market-id` (when used on its own), `outcome-id`, `side` (buy | sell), `kind`
  * (market | limit | stopLimit | stopMarket). Property: `market` (a market object, skips a fetch).
@@ -44,6 +47,7 @@ export class PredyxTrade extends KitElement {
     loaded: { state: true },
     me: { state: true },
     held: { state: true },
+    positions: { state: true },
     amount: { state: true },
     sharesIn: { state: true },
     limitIn: { state: true },
@@ -70,6 +74,8 @@ export class PredyxTrade extends KitElement {
   declare loaded: Load<Market>;
   declare me: Load<Me | null>;
   declare held: Map<string, number>;
+  /** The user's positions (every status once the market is settled: the result needs them). */
+  declare positions: Position[];
   declare amount: string;
   declare sharesIn: string;
   declare limitIn: string;
@@ -100,6 +106,7 @@ export class PredyxTrade extends KitElement {
     this.loaded = { state: 'idle' };
     this.me = { state: 'idle' };
     this.held = new Map();
+    this.positions = [];
     this.amount = '';
     this.sharesIn = '';
     this.limitIn = '';
@@ -227,6 +234,18 @@ export class PredyxTrade extends KitElement {
         background: var(--p-negative);
         border-color: var(--p-negative);
       }
+      .settled {
+        display: grid;
+        gap: var(--p-space);
+      }
+      .settled .held {
+        border-top: 1px solid var(--p-border);
+        padding-top: var(--p-space);
+      }
+      .settled .won {
+        color: var(--p-positive);
+        font-weight: 700;
+      }
     `,
   ];
 
@@ -271,7 +290,12 @@ export class PredyxTrade extends KitElement {
     }
     if (!this.kinds.includes(this.kind)) this.kind = 'market';
     this.scheduleQuote();
-    if (changed.has('market') || changed.has('loaded')) this.armEndTimer();
+    if (changed.has('market') || changed.has('loaded')) {
+      this.armEndTimer();
+      // resolved or voided meanwhile: the settled positions are read for the result
+      const settled = !!this.m && isSettled(this.m);
+      if (settled !== this.settledRead && this.me.state !== 'idle') void this.loadAccount();
+    }
   }
 
   private endTimer: ReturnType<typeof setTimeout> | null = null;
@@ -334,15 +358,39 @@ export class PredyxTrade extends KitElement {
     this.requote();
   }
 
+  /** Another user signed in: the previous user's balance, holdings, estimate and receipt go. */
+  protected override onSessionReset(): void {
+    if (this.refreshTimer) clearTimeout(this.refreshTimer);
+    this.accountSeq++;
+    this.me = { state: 'idle' };
+    this.held = new Map();
+    this.positions = [];
+    this.result = null;
+    this.quote = null;
+    this.sellAllQuote = null;
+    this.sellShares = null;
+    this.pending = null;
+  }
+
+  private accountSeq = 0;
+  /** Whether the positions last read include settled ones (the market was resolved or voided). */
+  private settledRead = false;
+
   async loadAccount(): Promise<void> {
+    const seq = ++this.accountSeq;
     if (this.me.state !== 'ready') this.me = { state: 'loading' };
+    const settled = !!this.m && isSettled(this.m);
+    this.settledRead = settled;
     try {
-      const [me, pos] = await Promise.all([this.api.me(), this.api.positions({ status: 'open', limit: 100 }).catch(() => ({ positions: [] }))]);
+      const [me, pos] = await Promise.all([this.api.me(), this.api.positions({ status: settled ? 'all' : 'open', limit: 100 }).catch(() => ({ positions: [] as Position[] }))]);
+      if (seq !== this.accountSeq) return;
+      this.positions = pos.positions ?? [];
       const held = new Map<string, number>();
       for (const p of pos.positions ?? []) if (p.outcomeId) held.set(`${p.marketId}|${p.outcomeId}`, (held.get(`${p.marketId}|${p.outcomeId}`) ?? 0) + Number(p.shares || 0));
       this.held = held;
       this.me = { state: 'ready', data: me };
     } catch (error) {
+      if (seq !== this.accountSeq) return;
       if (error instanceof KitError && error.isAuth) this.me = { state: 'ready', data: null };
       else this.me = { state: 'error', error };
     }
@@ -356,7 +404,8 @@ export class PredyxTrade extends KitElement {
   private ensureOutcome(): void {
     const m = this.m;
     if (!m) return;
-    const ok = m.outcomes.some((o) => o.outcomeId === this.outcomeId || o.noOutcomeId === this.outcomeId);
+    // (an outcome without a "no" side has noOutcomeId undefined: no outcome yet is not a match)
+    const ok = !!this.outcomeId && m.outcomes.some((o) => o.outcomeId === this.outcomeId || o.noOutcomeId === this.outcomeId);
     if (!ok) this.outcomeId = m.outcomes[0]?.outcomeId;
   }
 
@@ -740,11 +789,13 @@ export class PredyxTrade extends KitElement {
       if (!this.marketId) return html`<div class="card state">${this.t('market.select')}</div>`;
       return html`<div class="card" aria-busy="true"><div class="skeleton" style="height:320px"></div><span class="sr-only" role="status">${this.t('common.loading')}</span></div>`;
     }
+    if (isSettled(m)) return this.renderSettled(m);
     const sel = this.selection();
     const signedOut = this.me.state === 'ready' && this.me.data === null;
     const frozenUser = this.me.state === 'ready' && this.me.data?.status === 'FROZEN';
     // closed also once the end time has passed (no event comes for that)
-    const closed = liveStatus(m) !== 'open';
+    const status = liveStatus(m);
+    const closed = status !== 'open';
     const blocked = closed || !!sel?.frozen || signedOut || frozenUser;
     const errs = this.errors();
     const show = (f: Field) => (this.touched.has(f) ? errs[f] : undefined);
@@ -791,7 +842,7 @@ export class PredyxTrade extends KitElement {
         <dl aria-live="polite">${this.estimates().map(([k, v]) => html`<dt>${k}</dt><dd>${v}</dd>`)}</dl>
 
         ${signedOut ? html`<p class="notice" role="note">${this.t('trade.signIn')}</p>` : nothing}
-        ${closed ? html`<p class="notice">${this.t('trade.closed')}</p>` : nothing}
+        ${closed ? html`<p class="notice" part="status-note">${this.t(status === 'paused' ? 'trade.paused' : 'trade.closed')}</p>` : nothing}
         ${!closed && sel?.frozen ? html`<p class="notice">${this.t('trade.frozenOutcome')}</p>` : nothing}
         ${frozenUser ? html`<p class="notice error">${this.t('trade.frozenUser')}</p>` : nothing}
 
@@ -804,6 +855,64 @@ export class PredyxTrade extends KitElement {
             : html`<p class="notice ${this.result.ok ? 'ok' : 'error'}">${this.result.text}</p>`
           : nothing}</div>
       </form>
+    </section>`;
+  }
+
+  /** An outcome id (a candidate, or its "no" side) as a title. */
+  private outcomeName(m: Market, outcomeId: string | null): string {
+    const o = m.outcomes.find((x) => x.outcomeId === outcomeId);
+    if (o) return m.type === 'multiple' && o.noOutcomeId ? `${o.title} · ${this.t('common.yes')}` : o.title;
+    const n = m.outcomes.find((x) => x.noOutcomeId === outcomeId);
+    return n ? `${n.title} · ${this.t('common.no')}` : '—';
+  }
+
+  /** Whether a position in a resolved market won: the bridge's `winner`, else from the winning outcome. */
+  private positionWon(m: Market, p: Position): boolean {
+    if (typeof p.winner === 'boolean') return p.winner;
+    const no = m.outcomes.find((o) => o.noOutcomeId === p.outcomeId);
+    return no ? no.outcomeId !== m.winningOutcomeId : p.outcomeId === m.winningOutcomeId;
+  }
+
+  /**
+   * In place of the ticket once the market is resolved or voided: the result, its date, and for a
+   * signed-in user each holding with what it paid (a winning share pays 1 sat minus the market's
+   * win fee) or, voided, what was refunded.
+   */
+  private renderSettled(m: Market) {
+    const voided = isVoided(m);
+    const winner = winnerOf(m);
+    const when = settledAt(m);
+    const mine = this.positions.filter((p) => p.marketId === m.marketId && (Number(p.shares) > 0 || BigInt(p.costBasisSats || '0') > 0n));
+    const refund = (p: Position): bigint => (p.costBasisSats != null ? BigInt(p.costBasisSats) : BigInt(p.boughtSats || '0') - BigInt(p.soldSats || '0'));
+    let account;
+    if (this.me.state === 'idle' || this.me.state === 'loading') account = html`<div class="skeleton" style="height:48px" aria-hidden="true"></div>`;
+    else if (this.me.state === 'ready' && this.me.data === null) account = html`<p class="muted small">${this.t('trade.settled.signIn')}</p>`;
+    else if (this.me.state === 'error') account = nothing;
+    else if (!mine.length) account = html`<p class="muted small" part="settled-none">${this.t('trade.settled.none')}</p>`;
+    else
+      account = mine.map((p) => {
+        const shares = Number(p.shares);
+        if (voided) {
+          const back = refund(p);
+          return html`<dl class="held" part="settled-position">
+            <dt>${this.t('trade.settled.held')}</dt><dd>${this.t('trade.sharesN', { n: this.shares(shares) })} · ${this.outcomeName(m, p.outcomeId)}</dd>
+            <dt>${this.t('trade.settled.refunded')}</dt><dd>${back > 0n ? this.money(back) : '—'}</dd>
+          </dl>`;
+        }
+        const won = this.positionWon(m, p);
+        return html`<dl class="held" part="settled-position">
+          <dt>${this.t('trade.settled.held')}</dt><dd>${this.t('trade.sharesN', { n: this.shares(shares) })} · ${this.outcomeName(m, p.outcomeId)}</dd>
+          <dt>${this.t('trade.settled.paid')}</dt><dd>${this.money(won ? winPayoutSats(m, shares) : 0n)}</dd>
+          <dt class="sr-only">${this.t('trade.title')}</dt><dd class=${won ? 'won' : 'muted'}>${this.t(won ? 'trade.settled.won' : 'trade.settled.lost')}</dd>
+        </dl>`;
+      });
+    return html`<section class="card settled" part="root settled" aria-labelledby="tt">
+      ${voided
+        ? html`<h3 id="tt">${this.renderStatus('voided')}</h3>
+            <p part="settled-summary">${this.t('trade.settled.voided')}</p>`
+        : html`<div class="row between"><h3 id="tt" part="settled-summary">${this.t('trade.settled.resolved', { outcome: winner?.title ?? '—' })}</h3>${this.renderStatus('resolved')}</div>`}
+      ${when ? html`<p class="muted small">${this.t('trade.settled.on', { date: this.date(when) })}</p>` : nothing}
+      ${account}
     </section>`;
   }
 
