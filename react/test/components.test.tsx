@@ -165,7 +165,9 @@ describe('PredyxProvider', () => {
     expect(kit.feed.pollMs).toBe(5000);
     expect(result.current.price(0.62)).toBe('62¢');
     expect(result.current.shares(2892.24)).toBe('2,892');
-    expect(result.current.money(1995, { exact: true })).toBe('199.5 TIDE');
+    expect(result.current.money(481)).toBe('48 TIDE');
+    expect(result.current.money(481, { round: 'up' })).toBe('49 TIDE');
+    expect(result.current.money(-481, { signed: true })).toBe('−49 TIDE');
   });
 });
 

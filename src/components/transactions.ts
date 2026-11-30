@@ -194,7 +194,7 @@ export class PredyxTransactions extends KitElement {
             <td class="when">${this.date(t.createdAt, true)}</td>
             <td>${this.typeLabel(t.type)}</td>
             <td>${link}</td>
-            <td class="r num ${neg ? 'neg' : /[1-9]/.test(amount) ? 'pos' : ''}">${/^-?\d+$/.test(amount) ? this.money(amount, { signed: true, exact: neg }) : amount}</td>
+            <td class="r num ${neg ? 'neg' : /[1-9]/.test(amount) ? 'pos' : ''}">${/^-?\d+$/.test(amount) ? this.money(amount, { signed: true }) : amount}</td>
           </tr>`;
         })}
       </tbody>

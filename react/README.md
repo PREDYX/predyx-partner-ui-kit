@@ -37,7 +37,7 @@ npm install @predyx/partner-ui-kit @predyx/partner-ui-kit-react socket.io-client
 | `pollMs` | `10000` | Polling interval; `0` turns polling off. |
 | `baseUrl` | `/predyx` | Your handler route. |
 | `api` | | `{ credentials, headers, fetch, timeoutMs, retries }` (e.g. a CSRF header). |
-| `unit` | sats | `{ code: 'TIDE', satsPerUnit: 10, decimals?: 0, symbol?, position? }`; `satsPerUnit` may be a function returning your current rate. |
+| `unit` | sats | `{ code: 'TIDE', satsPerUnit: 10, decimals?: 0, symbol?, position? }` (whole units unless you set `decimals`); `satsPerUnit` may be a function returning your current rate. |
 | `locale`, `priceFormat`, `theme`, `strings`, `events`, `minTradeSats` | | As in the kit's [configure options](../README.md#configure). |
 | `options` | | Anything else `configure()` takes. |
 
@@ -76,7 +76,7 @@ All hooks return placeholders on the server and until the kit has loaded.
 | `useMe()` | the signed-in user (`data` null when nobody is signed in) and `signedIn` |
 | `useBalance()` | the available balance in sats (string) and `signedIn` |
 | `usePositions(status = 'open')` | the user's positions |
-| `useFormat()` | `{ money(sats, { exact? }), price(p), shares(n) }` with your unit, locale and price format |
+| `useFormat()` | `{ money(sats, { round?, signed?, compact? }), price(p), shares(n) }` with your unit, locale and price format. Money is whole units by default and rounded in the platform's favour: `down` (default) for what the user receives or holds, `round: 'up'` for what the user pays or is charged. |
 | `usePredyx()` | `{ kit, revision }`: the configured kit (its `api`, `feed`, `unit`), null until loaded |
 
 `useMe`, `useBalance` and `usePositions` read again after the user's own orders (at once and when the fill has settled) and on live account events.

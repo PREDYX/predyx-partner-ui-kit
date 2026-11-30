@@ -538,7 +538,7 @@ export class PredyxTrade extends KitElement {
     const sellingShares = this.kind === 'market' && this.side === 'sell' && !!this.sellShares;
     if (!sellingShares && sats === null) e.amount = this.t('trade.v.amount');
     else if (this.kind === 'market' && this.side === 'buy') {
-      if (sats! < this.kit.minTradeSats) e.amount = this.t('trade.v.amountMin', { min: this.money(this.kit.minTradeSats) });
+      if (sats! < this.kit.minTradeSats) e.amount = this.t('trade.v.amountMin', { min: this.money(this.kit.minTradeSats, { round: 'up' }) });
       else if (avail !== null && sats! > avail) e.amount = this.t('trade.v.balance');
     } else if (this.kind === 'market' && this.side === 'sell' && signedIn) {
       if (held <= 0) e.amount = this.t('trade.v.sharesHeld', { n: this.shares(0) });
@@ -562,7 +562,7 @@ export class PredyxTrade extends KitElement {
         // what the bridge locks for a limit buy: price x shares + 1 % margin, plus the fee
         const value = BigInt(Math.ceil(n * this.orderPrice()! * 1.01));
         const locked = value + this.feeSats(value, this.m?.fees?.limitBuyBps);
-        if (locked > avail) e.amount = this.t('trade.v.locked', { amount: this.money(locked) });
+        if (locked > avail) e.amount = this.t('trade.v.locked', { amount: this.money(locked, { round: 'up' }) });
       }
     }
     if (this.kind !== 'market' && this.tif === 'gtd') {
@@ -587,11 +587,11 @@ export class PredyxTrade extends KitElement {
         const b = q?.side === 'buy' ? q : null;
         // whole shares, rounded down as the bridge fills them
         const got = b ? wholeShares(b.shares) : 0;
-        rows.push([this.t('trade.youPay'), b ? this.money(b.totalSats, { exact: true }) : dash]);
+        rows.push([this.t('trade.youPay'), b ? this.money(b.totalSats, { round: 'up' }) : dash]);
         rows.push([this.t('trade.youGet'), b ? sharesText(got) : dash]);
         rows.push([this.t('trade.avgPrice'), b?.averagePrice != null ? this.price(b.averagePrice) : '—']);
         if (b?.priceImpact != null && Math.abs(b.priceImpact) >= 0.001) rows.push([this.t('trade.priceImpact'), this.percent(b.priceImpact)]);
-        if (b && BigInt(b.feeSats || '0') > 0n) rows.push([this.t('trade.feeQuoted'), this.money(b.feeSats, { exact: true })]);
+        if (b && BigInt(b.feeSats || '0') > 0n) rows.push([this.t('trade.feeQuoted'), this.money(b.feeSats, { round: 'up' })]);
         rows.push(...this.winRows(got, b ? BigInt(b.totalSats) : 0n));
         return rows;
       }
@@ -599,7 +599,7 @@ export class PredyxTrade extends KitElement {
       rows.push([this.t('trade.youSell'), s ? sharesText(wholeShares(s.shares)) : dash]);
       rows.push([this.t('trade.avgPrice'), s?.averagePrice != null ? this.price(s.averagePrice) : '—']);
       if (s?.priceImpact != null && Math.abs(s.priceImpact) >= 0.001) rows.push([this.t('trade.priceImpact'), this.percent(s.priceImpact)]);
-      if (s && BigInt(s.feeSats || '0') > 0n) rows.push([this.t('trade.feeQuoted'), this.money(s.feeSats, { exact: true })]);
+      if (s && BigInt(s.feeSats || '0') > 0n) rows.push([this.t('trade.feeQuoted'), this.money(s.feeSats, { round: 'up' })]);
       // proceeds rounded down
       rows.push([this.t('trade.youReceive'), s ? this.money(s.amountSats) : dash]);
       return rows;
@@ -613,9 +613,9 @@ export class PredyxTrade extends KitElement {
     const value = BigInt(Math.round(n * at));
     const fee = this.feeSats(value, this.side === 'buy' ? this.m?.fees?.limitBuyBps : this.m?.fees?.limitSellBps);
     rows.push([this.t('trade.estShares'), this.shares(n)]);
-    rows.push([this.t('trade.fee'), this.money(fee)]);
+    rows.push([this.t('trade.fee'), this.money(fee, { round: 'up' })]);
     if (this.side === 'buy') {
-      rows.push([this.t('trade.total'), this.money(value + fee)]);
+      rows.push([this.t('trade.total'), this.money(value + fee, { round: 'up' })]);
       rows.push(...this.winRows(n, value + fee));
     } else rows.push([this.t('trade.youReceive'), this.money(value > fee ? value - fee : 0n)]);
     return rows;
@@ -721,8 +721,8 @@ export class PredyxTrade extends KitElement {
       if (this.side === 'buy') {
         // what was debited (stake: cost plus fee) when the bridge says, else what was asked for
         const spent = o.stakeSats ?? ('amountSats' in request && request.amountSats ? request.amountSats : o.amountSats);
-        if (spent) lines.push(`${this.t('trade.receipt.spent')}: ${this.money(spent, { exact: true })}`);
-        if (o.refundSats && /^\d+$/.test(o.refundSats) && o.refundSats !== '0') lines.push(`${this.t('trade.receipt.refunded')}: ${this.money(o.refundSats, { exact: true })}`);
+        if (spent) lines.push(`${this.t('trade.receipt.spent')}: ${this.money(spent, { round: 'up' })}`);
+        if (o.refundSats && /^\d+$/.test(o.refundSats) && o.refundSats !== '0') lines.push(`${this.t('trade.receipt.refunded')}: ${this.money(o.refundSats)}`);
         lines.push(this.t('trade.receipt.payout', { amount: this.money(this.winPayout(o.filledShares)), outcome }));
       } else if (o.proceedsSats) lines.push(`${this.t('trade.receipt.received')}: ${this.money(o.proceedsSats)}`);
       return { ok: true, title: this.t('trade.receipt.title'), text: this.t('trade.accepted'), lines };

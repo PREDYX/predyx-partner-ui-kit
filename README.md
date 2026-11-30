@@ -85,7 +85,7 @@ configure({
 | `stream.pollMs` | `10000` | Price polling interval when not live; also the refresh cadence of order books, recent trades and open orders. `0` turns polling off. |
 | `stream.maxFailures` | `4` | Failed connection attempts in a row before the kit stops trying the stream and keeps polling. |
 | `stream.cacheMs` | `5000` | How long a bulk-read price is reused. |
-| `unit` | sats | How money is shown. `{ code, satsPerUnit, decimals, symbol, position }`. `satsPerUnit` is a fixed decimal or a function returning your current rate. `decimals` defaults to 0 (whole units). |
+| `unit` | sats | How money is shown. `{ code, satsPerUnit, decimals, symbol, position }`. `satsPerUnit` is a fixed decimal or a function returning your current rate. `decimals` defaults to 0: whole units, no decimal point, rounded in the platform's favour (see [Amounts](#amounts-shares-and-rounding)). |
 | `locale` | `<html lang>` or `en` | Number and date formats. |
 | `priceFormat` | `percent` | `percent` ("62%") or `cents` ("62¢"). |
 | `theme` | light | `'light' \| 'dark' \| 'auto'` or a theme object (see Theming). |
@@ -246,7 +246,12 @@ A complete page that shows one market's live chance, updating from the stream (o
 ## Amounts, shares and rounding
 
 - Amounts on the wire are whole sats as strings. `unit` controls what users see; conversion uses the SDK's `DisplayUnit` rules.
-- Money is shown in whole units by default (`decimals: 0`) and rounded **down**, in the platform's favour. What the user paid is shown exactly (a stake of 1,995 sats at 10 sats per unit is "199.5"). For trades and fills the kit shows the stake the user paid (`stakeSats`: cost plus fee) when the server sends it, else `amountSats`; when part of a market buy did not fill, the receipt and a `trade.refunded` toast show the refunded amount (`refundSats`).
+- Money in your display unit is shown as a **whole number** by default (`decimals: 0`): no decimal point anywhere. Rounding is always in the platform's favour:
+  - what the user **pays or is charged** (stake, spent, cost, fees, "You pay", order totals) is rounded **up**: 481 sats at 10 sats per unit shows "49";
+  - what the user **receives or holds** (balances, proceeds, refunds, payouts, position values, "To win", P&L) is rounded **down**: 481 sats shows "48"; a debit or a loss grows (−481 sats shows "−49").
+
+  A unit with `decimals` set (for example 2 for USD) shows that many decimals, rounded the same way. The exported helpers follow the same rule: `formatMoney(sats, unit, locale, { round: 'up' | 'down' })` (default `down`) and `unit.fromSats(sats, round)`.
+- For trades and fills the kit shows the stake the user paid (`stakeSats`: cost plus fee) when the server sends it, else `amountSats`; when part of a market buy did not fill, the receipt and a `trade.refunded` toast show the refunded amount (`refundSats`).
 - Shares are always whole and rounded down, as Predyx fills them: a quote of 2,892.24 shares shows "2,892". Proceeds of a sale are rounded down too.
 - Prices are probabilities (0..1), shown as a chance or in cents.
 

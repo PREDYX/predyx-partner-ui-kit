@@ -81,13 +81,22 @@ async function mount<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Recor
 }
 
 describe('whole shares and whole units', () => {
-  it('money in the display unit is whole and rounded down by default; what the user paid is exact', async () => {
+  it('money in the display unit is always whole by default, rounded in the platform favour', async () => {
     const unit = new Unit(TIDE);
     expect(unit.decimals).toBe(0);
     expect(formatMoney(1993, unit, 'en')).toBe('199 TIDE');
     expect(formatMoney(1999, unit, 'en')).toBe('199 TIDE'); // never up
-    expect(formatMoney(1995, unit, 'en', { exact: true })).toBe('199.5 TIDE');
-    expect(formatMoney(2000, unit, 'en', { exact: true })).toBe('200 TIDE');
+    // what the user pays or is charged: up; what the user receives or holds: down
+    expect(formatMoney(481, unit, 'en', { round: 'up' })).toBe('49 TIDE');
+    expect(formatMoney(481, unit, 'en')).toBe('48 TIDE');
+    expect(formatMoney(2000, unit, 'en', { round: 'up' })).toBe('200 TIDE');
+    // a debit or a loss grows, never shrinks
+    expect(formatMoney(-481, unit, 'en', { signed: true })).toBe('−49 TIDE');
+    expect(formatMoney(-480, unit, 'en', { signed: true })).toBe('−48 TIDE');
+    expect(formatMoney(481, unit, 'en', { signed: true })).toBe('+48 TIDE');
+    for (const s of [1, 9, 481, 1995, 123_456_789]) for (const round of ['up', 'down'] as const) expect(formatMoney(s, unit, 'en', { round })).not.toContain('.'); // no decimal point at all
+    expect(unit.fromSats(481, 'up')).toBe('49');
+    expect(unit.fromSats(-481)).toBe('-49');
     expect(formatMoney(29_000_000, unit, 'en')).toBe('2,900,000 TIDE');
     // a unit with decimals keeps them
     expect(formatMoney(1993, new Unit({ ...TIDE, decimals: 1 }), 'en')).toBe('199.3 TIDE');
@@ -126,19 +135,21 @@ describe('whole shares and whole units', () => {
   });
 
   it('activity shows the stake the user paid; a fill toast too', async () => {
-    const tx = { transactions: [{ type: 'BUY_SHARE', amountSats: '-1993', stakeSats: '2000', createdAt: '2026-01-01T00:00:00Z' }, { type: 'SELL_SHARE', amountSats: '1999', createdAt: '2026-01-02T00:00:00Z' }] };
+    const tx = { transactions: [{ type: 'BUY_SHARE', amountSats: '-1993', stakeSats: '2000', createdAt: '2026-01-01T00:00:00Z' }, { type: 'SELL_SHARE', amountSats: '1999', createdAt: '2026-01-02T00:00:00Z' }, { type: 'BUY_SHARE', amountSats: '-481', createdAt: '2026-01-03T00:00:00Z' }] };
     configure({ api: { fetch: backend((p) => (p === '/me/transactions' ? tx : p === `/markets/${M1}` ? market(M1, 'Snow?') : p === '/me/positions' ? { positions: [] } : undefined)) }, unit: TIDE, locale: 'en', stream: { pollMs: 0 } });
     const el = await mount('predyx-transactions');
     const text = deepText(el);
     expect(text).toContain('−200 TIDE');
     expect(text).not.toContain('199.3');
     expect(text).toContain('+199 TIDE');
+    expect(text).toContain('−49 TIDE'); // 48.1 paid shows as 49, never 48.1
+    expect(text).not.toContain('48.1');
     const n = await mount('predyx-notifications', { duration: '0' });
-    getKit().events.dispatch({ type: 'trade.filled', data: { externalUserId: 'u', marketId: M1, side: 'buy', shares: 2892.24, amountSats: '1993', stakeSats: '2000' } });
+    getKit().events.dispatch({ type: 'trade.filled', data: { externalUserId: 'u', marketId: M1, side: 'buy', shares: 2892.24, amountSats: '1993', stakeSats: '1991' } });
     await settle(n);
     await sleep(20);
     await settle(n);
-    expect(deepText(n)).toContain('Bought 2,892 shares for 200 TIDE');
+    expect(deepText(n)).toContain('Bought 2,892 shares for 200 TIDE'); // 199.1 paid: up
   });
 });
 

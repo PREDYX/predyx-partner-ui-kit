@@ -129,7 +129,10 @@ export function usePositions(status: 'open' | 'closed' | 'resoluted' | 'exited' 
 }
 
 export interface Format {
-  /** Sats in your display unit: whole units, rounded down (`exact` for what the user paid). */
+  /**
+   * Sats in your display unit (whole units unless the unit has decimals), rounded in the
+   * platform's favour: down by default, `{ round: 'up' }` for what the user pays.
+   */
   money: (sats: bigint | string | number | null | undefined, o?: MoneyOptions) => string;
   /** 0..1 as a chance ("62%") or in cents ("62¢"), as configured. */
   price: (p: number | null | undefined) => string;

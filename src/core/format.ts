@@ -1,4 +1,4 @@
-import { parseDecimal, toDecimalString, type Unit } from './units.js';
+import { parseDecimal, toDecimalString, type Rounding, type Unit } from './units.js';
 
 /**
  * Locale-aware formatting. Money is formatted from exact decimal strings (never through a float),
@@ -52,23 +52,24 @@ export interface MoneyOptions {
   /** Short form for large numbers (1.2K); approximate, for volume only. */
   compact?: boolean;
   /**
-   * What the user paid: shown exactly, with as many decimals as it needs (up to 8), instead of
-   * rounded down to the unit's decimals. 1995 sats at 10 sats per TIDE: "199.5 TIDE".
+   * `down` (default) for what the user receives or holds, `up` for what the user pays or is
+   * charged (stake, cost, fees): always in the platform's favour. 481 sats at 10 sats per TIDE:
+   * "48 TIDE" down, "49 TIDE" up.
    */
-  exact?: boolean;
+  round?: Rounding;
 }
 
 /**
- * Sats -> "1,234 sats", "120 MANA", "$12.50" in the configured unit: rounded down to the unit's
- * decimals (default 0, whole units), in the platform's favour; `exact` for amounts the user paid.
+ * Sats -> "1,234 sats", "120 MANA", "$12.50" in the configured unit, with the unit's decimals
+ * (default 0: whole units, no decimal point) and rounded in the platform's favour (`round`).
  */
 export function formatMoney(sats: bigint | string | number, unit: Unit, locale: string, o: MoneyOptions = {}): string {
-  const amount = o.exact ? unit.fromSatsExact(sats) : unit.fromSats(sats);
+  const amount = unit.fromSats(sats, o.round ?? 'down');
   let num: string;
   if (o.compact && Math.abs(Number(amount)) >= 10_000) {
     num = nf(locale, { notation: 'compact', maximumFractionDigits: 1 }).format(Number(amount));
   } else {
-    num = formatDecimal(amount, locale, { minDecimals: unit.decimals, maxDecimals: o.exact ? 8 : unit.decimals });
+    num = formatDecimal(amount, locale, { minDecimals: unit.decimals, maxDecimals: unit.decimals });
   }
   const sign = o.signed && /[1-9]/.test(amount) && !amount.startsWith('-') ? '+' : '';
   if (unit.isSats) return `${sign}${num} ${o.satsLabel ?? 'sats'}`;

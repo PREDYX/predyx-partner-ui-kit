@@ -23,6 +23,9 @@ export interface UnitConfig {
   cacheMs?: number;
 }
 
+/** How a sats amount is rounded into the display unit: see Unit.fromSats. */
+export type Rounding = 'down' | 'up';
+
 export const SATS_PER_SHARE = 1n; // design §20: a winning share pays 1 sat
 
 const DEC = /^(-)?(\d+)(?:\.(\d+))?$/;
@@ -90,34 +93,24 @@ export class Unit {
   }
 
   /**
-   * Sats -> unit amount as a plain decimal string with `decimals` places (rounded towards zero),
-   * same result as the SDK's `DisplayUnit.fromSats` for non-negative amounts; negative amounts
-   * (profit and loss) keep their sign.
+   * Sats -> unit amount as a plain decimal string with `decimals` places (default 0: whole units),
+   * always rounded in the platform's favour:
+   *   - `down` (default): towards minus infinity, for what the user receives or holds (balances,
+   *     proceeds, refunds, payouts, values, P&L; a negative amount such as a debit grows);
+   *   - `up`: towards plus infinity, for what the user pays or is charged (stake, cost, fees).
+   * For non-negative amounts `down` is the SDK's `DisplayUnit.fromSats` rule.
    */
-  fromSats(sats: bigint | string | number): string {
+  fromSats(sats: bigint | string | number, round: Rounding = 'down'): string {
     const s = typeof sats === 'bigint' ? sats : BigInt(typeof sats === 'number' ? Math.trunc(sats) : sats);
     if (this.isSats) return s.toString();
     if (this.rateStr === null) throw new Error('unit rate not loaded: call refresh() first');
     const r = parseDecimal(this.rateStr);
-    const neg = s < 0n;
-    const scaled = ((neg ? -s : s) * 10n ** BigInt(r.scale + this.decimals)) / r.n;
-    return toDecimalString(neg ? -scaled : scaled, this.decimals);
-  }
-
-  /**
-   * Sats -> unit amount with up to 8 decimals (cut, trailing zeros dropped), for amounts shown
-   * exactly (what the user paid). Whole sats stay whole sats.
-   */
-  fromSatsExact(sats: bigint | string | number): string {
-    const s = typeof sats === 'bigint' ? sats : BigInt(typeof sats === 'number' ? Math.trunc(sats) : sats);
-    if (this.isSats) return s.toString();
-    if (this.rateStr === null) throw new Error('unit rate not loaded: call refresh() first');
-    const r = parseDecimal(this.rateStr);
-    const scale = 8;
-    const neg = s < 0n;
-    const scaled = ((neg ? -s : s) * 10n ** BigInt(r.scale + scale)) / r.n;
-    const plain = toDecimalString(neg ? -scaled : scaled, scale);
-    return plain.includes('.') ? plain.replace(/\.?0+$/, '') : plain;
+    const num = s * 10n ** BigInt(r.scale + this.decimals);
+    let q = num / r.n; // towards zero
+    const exact = q * r.n === num;
+    if (!exact && num < 0n && round === 'down') q -= 1n;
+    if (!exact && num > 0n && round === 'up') q += 1n;
+    return toDecimalString(q, this.decimals);
   }
 
   /**

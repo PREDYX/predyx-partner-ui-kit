@@ -182,7 +182,7 @@ export class PredyxNotifications extends KitElement {
         const sell = d.side === 'sell';
         // a buy: the stake the user paid (cost plus fee) when the bridge sends it; a sell: proceeds
         const paid = sell ? d.proceedsSats : (d.stakeSats ?? d.amountSats);
-        const money = paid !== undefined && paid !== null && /^\d+$/.test(String(paid)) ? this.money(String(paid), { exact: !sell }) : null;
+        const money = paid !== undefined && paid !== null && /^\d+$/.test(String(paid)) ? this.money(String(paid), { round: sell ? 'down' : 'up' }) : null;
         const n = Number(d.shares ?? d.filledShares);
         if (Number.isFinite(n) && n > 0) {
           const shares = this.shares(n);
@@ -192,7 +192,7 @@ export class PredyxNotifications extends KitElement {
       }
       if (e.type === 'trade.refunded') {
         const r = d.refundSats ?? d.amountSats;
-        return this.add('info', this.t('notify.refunded', { amount: r !== undefined && r !== null && /^\d+$/.test(String(r)) ? this.money(String(r), { exact: true }) : '—' }), marketId);
+        return this.add('info', this.t('notify.refunded', { amount: r !== undefined && r !== null && /^\d+$/.test(String(r)) ? this.money(String(r)) : '—' }), marketId);
       }
       if (e.type === 'payout.credited') return this.add('ok', this.t('notify.payout', { amount: amount(d.amountSats) }), marketId);
       if (e.type === 'balance.allocated') return this.add('info', this.t('notify.allocated', { amount: amount(d.amountSats) }), null);

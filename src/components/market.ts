@@ -842,10 +842,10 @@ export class PredyxMarket extends KitElement {
     </section>`;
   }
 
-  /** What a trade moved: the stake paid on a buy (exact), the proceeds of a sale (rounded down). */
+  /** What a trade moved: the stake paid on a buy (rounded up), the proceeds of a sale (rounded down). */
   private paid(t: PublicTrade) {
     const sats = t.side === 'buy' ? (t.stakeSats ?? t.amountSats) : (t.proceedsSats ?? t.amountSats);
-    return sats && /^\d+$/.test(String(sats)) ? html` · ${this.money(String(sats), { exact: t.side === 'buy' })}` : nothing;
+    return sats && /^\d+$/.test(String(sats)) ? html` · ${this.money(String(sats), { round: t.side === 'buy' ? 'up' : 'down' })}` : nothing;
   }
 
   private renderTrades(m: Market) {
