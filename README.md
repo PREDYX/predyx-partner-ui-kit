@@ -104,6 +104,7 @@ configure({
 | `theme` | light | `'light' \| 'dark' \| 'auto'` or a theme object (see Theming). |
 | `strings` | English | Your wording or another language: `{ en: { 'trade.buy': 'Back' } }`. |
 | `minTradeSats` | `100` | Smallest market buy. |
+| `minOrderShares` | `100` | Smallest limit or stop order, in shares. |
 | `events` | off | `true` for `GET <baseUrl>/events`, or `{ url }`. |
 
 Without JavaScript, `<predyx-config>` takes the same settings as attributes: `base-url`, `locale`, `unit-code`, `unit-rate`, `unit-decimals`, `unit-symbol`, `publishable-key`, `stream-url`, `poll-ms`, `price-format`, `events`, `theme`, `strings` (JSON), `user-key` (see [Sign-in](#sign-in-sign-out-and-switching-users)). For live prices it then needs socket.io-client's global build on `window.io`.

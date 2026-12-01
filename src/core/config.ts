@@ -26,6 +26,8 @@ export interface KitOptions {
   theme?: ThemeInput;
   /** Smallest market buy, in sats (bridge minimum). Default 100. */
   minTradeSats?: number;
+  /** Smallest limit or stop order, in shares (bridge minimum). Default 100. */
+  minOrderShares?: number;
   /** Prices as a chance (`percent`, "62%", the default) or as the share price in cents (`cents`, "62¢"). */
   priceFormat?: PriceFormat;
   /**
@@ -43,6 +45,7 @@ export interface Kit {
   readonly locale: string;
   readonly theme: ThemeInput | null;
   readonly minTradeSats: bigint;
+  readonly minOrderShares: number;
   readonly priceFormat: PriceFormat;
   readonly events: SiteEvents;
   /** Increases on every configure(); components use it to know they must reload. */
@@ -88,6 +91,7 @@ function build(o: KitOptions, previous: Kit | null): Kit {
     locale: o.locale ?? pageLocale(),
     theme: o.theme ?? null,
     minTradeSats: BigInt(Math.max(1, Math.floor(o.minTradeSats ?? 100))),
+    minOrderShares: Math.max(1, Math.floor(o.minOrderShares ?? 100)),
     priceFormat: o.priceFormat === 'cents' ? 'cents' : 'percent',
     events: new SiteEvents(o.events === true ? `${api.baseUrl.replace(/\/+$/, '')}/events` : o.events && typeof o.events === 'object' ? o.events.url : null),
     version: ++version,

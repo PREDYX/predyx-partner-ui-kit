@@ -606,6 +606,7 @@ export class PredyxTrade extends KitElement {
     if (this.kind !== 'market' && !e.amount && this.orderPrice() !== null) {
       const n = this.orderShares();
       if (n === null) e.amount = this.t('trade.v.orderMin');
+      else if (n < this.kit.minOrderShares) e.amount = this.t('trade.v.orderMinShares', { n: this.shares(this.kit.minOrderShares) });
       else if (this.side === 'sell' && signedIn && n > held) e.amount = this.t('trade.v.sharesHeld', { n: this.shares(held) });
       else if (this.side === 'buy' && avail !== null) {
         // what the bridge locks for a limit buy: price x shares + 1 % margin, plus the fee

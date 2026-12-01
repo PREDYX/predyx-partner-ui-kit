@@ -335,6 +335,7 @@ export const en = {
   'trade.v.sellMax': 'Your position pays at most {amount} now.',
   'trade.v.tick': 'Use whole cents from 1 to 99.',
   'trade.v.orderMin': 'The amount is less than one share at this price.',
+  'trade.v.orderMinShares': 'The smallest order is {n} shares.',
   'trade.v.locked': 'Not enough balance: this order locks {amount} (price, 1% margin and fee).',
   'trade.quoteFailed': 'No estimate right now.',
   'trade.quick': 'Add {amount}',
