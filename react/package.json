@@ -1,7 +1,6 @@
 {
   "name": "@predyx/partner-ui-kit-react",
-  "version": "0.1.0",
-  "private": true,
+  "version": "1.0.0",
   "description": "React components, provider and hooks for the Predyx partner UI kit (React 18 and 19, SSR-safe).",
   "type": "module",
   "license": "MIT",
@@ -21,10 +20,11 @@
   "scripts": {
     "build": "npm run typecheck && vite build && tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "prepack": "npm run build"
   },
   "peerDependencies": {
-    "@predyx/partner-ui-kit": "^0.1.0",
+    "@predyx/partner-ui-kit": "^1.0.0",
     "react": "^18.2.0 || ^19.0.0",
     "react-dom": "^18.2.0 || ^19.0.0"
   },
@@ -41,5 +41,16 @@
     "vite": "7.3.7",
     "vitest": "4.1.12"
   },
-  "homepage": "https://partners.predyx.com"
+  "homepage": "https://partners.predyx.com",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/PREDYX/predyx-partner-ui-kit.git",
+    "directory": "react"
+  },
+  "bugs": {
+    "url": "https://github.com/PREDYX/predyx-partner-ui-kit/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
 }

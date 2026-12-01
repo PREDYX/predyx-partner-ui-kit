@@ -1,7 +1,6 @@
 {
   "name": "@predyx/partner-ui-kit",
-  "version": "0.1.0",
-  "private": true,
+  "version": "1.0.0",
   "description": "Drop-in Web Components for Predyx partner sites: market list, market page with live chart, trade panel, portfolio.",
   "type": "module",
   "license": "MIT",
@@ -36,7 +35,8 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "book": "vite build --mode book && node scripts/book.ts",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "prepack": "npm run build"
   },
   "dependencies": {
     "lit": "3.3.3"
@@ -59,5 +59,15 @@
     "vite": "7.3.7",
     "vitest": "4.1.12"
   },
-  "homepage": "https://partners.predyx.com"
+  "homepage": "https://partners.predyx.com",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/PREDYX/predyx-partner-ui-kit.git"
+  },
+  "bugs": {
+    "url": "https://github.com/PREDYX/predyx-partner-ui-kit/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
 }

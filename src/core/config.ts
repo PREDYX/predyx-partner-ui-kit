@@ -26,7 +26,7 @@ export interface KitOptions {
   theme?: ThemeInput;
   /** Smallest market buy, in sats (bridge minimum). Default 100. */
   minTradeSats?: number;
-  /** Smallest limit or stop order, in shares (bridge minimum). Default 100. */
+  /** Smallest limit or stop buy, in shares (bridge minimum; sells start at 1 share). Default 100. */
   minOrderShares?: number;
   /** Prices as a chance (`percent`, "62%", the default) or as the share price in cents (`cents`, "62¢"). */
   priceFormat?: PriceFormat;
