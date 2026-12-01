@@ -4,7 +4,7 @@
   "private": true,
   "description": "React components, provider and hooks for the Predyx partner UI kit (React 18 and 19, SSR-safe).",
   "type": "module",
-  "license": "UNLICENSED",
+  "license": "MIT",
   "files": [
     "dist"
   ],

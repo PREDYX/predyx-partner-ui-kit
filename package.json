@@ -4,7 +4,7 @@
   "private": true,
   "description": "Drop-in Web Components for Predyx partner sites: market list, market page with live chart, trade panel, portfolio.",
   "type": "module",
-  "license": "UNLICENSED",
+  "license": "MIT",
   "engines": {
     "node": ">=22.18"
   },
