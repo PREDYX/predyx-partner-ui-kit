@@ -5,7 +5,7 @@ Ready-made Web Components (custom elements) for Predyx partner sites: market lis
 - **Data and trades** go only to **your own server**, where you mount the SDK handler. The browser never holds an API key and never says which user it acts for: your session does.
 - **Live public prices** come from Predyx's price stream with a **publishable key**. Without it, or when the stream cannot be reached, the kit polls prices from your server.
 
-Contents: [Install](#install) · [Your server](#what-your-server-mounts) · [Configure](#configure) · [Publishable key and stream](#publishable-key-and-price-stream) · [Elements](#elements) · [Theming](#theming) · [Example: live price on a page](#example-a-live-price-on-a-page) · [Amounts and rounding](#amounts-shares-and-rounding) · [Development](#development)
+Contents: [Install](#install) · [Your server](#what-your-server-mounts) · [Configure](#configure) · [Publishable key and stream](#publishable-key-and-price-stream) · [Elements](#elements) · [Theming](#theming) · [Example: live price on a page](#example-a-live-price-on-a-page) · [Amounts and rounding](#amounts-shares-and-rounding) · [Vue, Svelte, Angular](#vue-svelte-angular-and-plain-html) · [Browser support](#browser-support) · [Versions](#versions-and-compatibility) · [Development](#development)
 
 ## Install
 
@@ -277,6 +277,50 @@ A complete page that shows one market's live chance, updating from the stream (o
 - Prices are probabilities (0..1), shown as a chance or in cents.
 
 The watchlist (bookmark on cards) is kept in the browser (`localStorage`): the partner API has no server-side watchlist.
+
+## Vue, Svelte, Angular and plain HTML
+
+The elements are standard custom elements, so any framework can render them. Tell the framework
+that `predyx-*` tags are not its own components:
+
+```js
+// Vue 3 + Vite (vite.config.js)
+vue({ template: { compilerOptions: { isCustomElement: (tag) => tag.startsWith('predyx-') } } });
+```
+
+```vue
+<script setup>
+import '@predyx/partner-ui-kit';
+import { configure } from '@predyx/partner-ui-kit/core';
+configure({ baseUrl: '/predyx' });
+const props = defineProps({ marketId: String });
+</script>
+
+<template>
+  <predyx-market :market-id="props.marketId" />
+  <predyx-trade :market-id="props.marketId" />
+</template>
+```
+
+Attributes (`market-id`, `outcome-id`, …) bind like any attribute. Object values that have no
+attribute are set as properties (Vue: `:market.prop="m"`). Angular needs
+`CUSTOM_ELEMENTS_SCHEMA` in the component or module; Svelte needs nothing.
+
+## Browser support
+
+The build targets ES2022 and uses custom elements and Shadow DOM: current Chrome, Edge, Firefox
+and Safari (Safari 16.4+, iOS 16.4+). Internet Explorer and old Edge are not supported.
+
+## Versions and compatibility
+
+| Package | Works with |
+|---|---|
+| `@predyx/partner-ui-kit` 1.x | `@predyx/partner-sdk` 1.x on your server (the handler the kit calls), `socket.io-client` ^4.7 (optional, live prices) |
+| `@predyx/partner-ui-kit-react` 1.x | `@predyx/partner-ui-kit` 1.x, React 18 or 19 |
+
+The kit follows semantic versioning: a minor release adds elements or options, a patch release
+fixes behaviour; anything that would break a page waits for the next major version. Changes are
+listed in [CHANGELOG.md](CHANGELOG.md).
 
 ## Development
 
