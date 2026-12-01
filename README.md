@@ -7,6 +7,18 @@ Ready-made Web Components (custom elements) for Predyx partner sites: market lis
 
 Contents: [Install](#install) · [Your server](#what-your-server-mounts) · [Configure](#configure) · [Publishable key and stream](#publishable-key-and-price-stream) · [Elements](#elements) · [Theming](#theming) · [Example: live price on a page](#example-a-live-price-on-a-page) · [Amounts and rounding](#amounts-shares-and-rounding) · [Vue, Svelte, Angular](#vue-svelte-angular-and-plain-html) · [Browser support](#browser-support) · [Versions](#versions-and-compatibility) · [Development](#development)
 
+## What it looks like
+
+Tidepool, a demo partner site built with the kit's React package and its own theme (every market,
+price and balance comes from the kit and the SDK):
+
+| | |
+|---|---|
+| ![Markets home](docs/screenshots/home.png) | ![Market page with order book and trade panel](docs/screenshots/market-order-book.png) |
+| ![Market page, multiple outcomes](docs/screenshots/market.png) | ![Portfolio](docs/screenshots/portfolio.png) |
+
+Light theme: [home-light.png](docs/screenshots/home-light.png) · phone: [mobile-market.png](docs/screenshots/mobile-market.png)
+
 ## Install
 
 ```sh
