@@ -19,6 +19,8 @@ price and balance comes from the kit and the SDK):
 
 Light theme: [home-light.png](docs/screenshots/home-light.png) · phone: [mobile-market.png](docs/screenshots/mobile-market.png)
 
+A complete site built on the kit's web components and the SDK, to read and run locally in test mode: **[predyx-partner-demo](https://github.com/PREDYX/predyx-partner-demo)**.
+
 ## Install
 
 ```sh
