@@ -1,5 +1,5 @@
 /**
- * @predyx/partner-ui-kit: drop-in Web Components for Predyx partner sites.
+ * @predyxcom/partner-ui-kit: drop-in Web Components for Predyx partner sites.
  * Importing this module registers every component: <predyx-markets>, <predyx-market-card>,
  * <predyx-market>, <predyx-trade>, <predyx-orders>, <predyx-portfolio>, <predyx-portfolio-summary>,
  * <predyx-balance>, <predyx-categories>, <predyx-transactions>, <predyx-notifications>, <predyx-chart>

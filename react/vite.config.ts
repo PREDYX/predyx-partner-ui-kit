@@ -8,10 +8,10 @@ const here = (p: string) => fileURLToPath(new URL(p, import.meta.url));
 export default defineConfig({
   resolve: {
     alias: [
-      { find: /^@predyx\/partner-ui-kit$/, replacement: here('../src/index.ts') },
-      { find: /^@predyx\/partner-ui-kit\/core$/, replacement: here('../src/core.ts') },
+      { find: /^@predyxcom\/partner-ui-kit$/, replacement: here('../src/index.ts') },
+      { find: /^@predyxcom\/partner-ui-kit\/core$/, replacement: here('../src/core.ts') },
       // the kit needs only the SDK's DisplayUnit in a browser (as in the kit's own config)
-      { find: /^@predyx\/partner-sdk$/, replacement: here('../../partner-sdk/src/display-unit.ts') },
+      { find: /^@predyxcom\/partner-sdk$/, replacement: here('../../partner-sdk/src/display-unit.ts') },
     ],
   },
   server: { fs: { allow: [here('..'), here('../../partner-sdk')] } },
@@ -24,7 +24,7 @@ export default defineConfig({
       fileName: () => 'index.js',
     },
     rollupOptions: {
-      external: [/^react($|\/)/, /^react-dom($|\/)/, /^@predyx\/partner-ui-kit($|\/)/],
+      external: [/^react($|\/)/, /^react-dom($|\/)/, /^@predyxcom\/partner-ui-kit($|\/)/],
     },
   },
   test: {

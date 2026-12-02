@@ -1,5 +1,5 @@
 import { describe, expectTypeOf, it } from 'vitest';
-import type { Market as SdkMarket, OrderRequest, TradeRequest } from '@predyx/partner-sdk';
+import type { Market as SdkMarket, OrderRequest, TradeRequest } from '@predyxcom/partner-sdk';
 import type { Market, OrderInput, TradeInput } from '../src/core/types.ts';
 
 // Checked by `npm run typecheck`: the kit's wire types must stay in line with the SDK's.

@@ -1,5 +1,5 @@
 /**
- * @predyx/partner-ui-kit/core: settings, request layer, price feed, formatting and types, without
+ * @predyxcom/partner-ui-kit/core: settings, request layer, price feed, formatting and types, without
  * registering any element. Import it to configure the kit before the elements load (the React
  * package does), or in code that only needs the data layer.
  */

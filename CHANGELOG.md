@@ -1,11 +1,11 @@
 # Changelog
 
-`@predyx/partner-ui-kit` and `@predyx/partner-ui-kit-react`. Versions follow
+`@predyxcom/partner-ui-kit` and `@predyxcom/partner-ui-kit-react`. Versions follow
 [semantic versioning](https://semver.org/).
 
 ## 1.0.0 (unreleased)
 
-First public release, together with Partner API 1.0.0 and `@predyx/partner-sdk` 1.0.0.
+First public release, together with Partner API 1.0.0 and `@predyxcom/partner-sdk` 1.0.0.
 
 - Elements: `<predyx-markets>`, `<predyx-market-card>`, `<predyx-market>`, `<predyx-chart>`,
   `<predyx-trade>`, `<predyx-orders>`, `<predyx-portfolio>`, `<predyx-portfolio-summary>`,

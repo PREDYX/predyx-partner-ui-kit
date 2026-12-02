@@ -19,7 +19,7 @@ import type {
   PredyxTransactions as TransactionsEl,
   ChartSeries,
   Prices,
-} from '@predyx/partner-ui-kit';
+} from '@predyxcom/partner-ui-kit';
 import { createComponent } from './create-component.js';
 
 /** A kit event: `event.detail` carries the data. */

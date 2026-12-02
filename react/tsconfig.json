@@ -15,8 +15,8 @@
     "isolatedModules": true,
     "types": ["node"],
     "paths": {
-      "@predyx/partner-ui-kit": ["../src/index.ts"],
-      "@predyx/partner-ui-kit/core": ["../src/core.ts"]
+      "@predyxcom/partner-ui-kit": ["../src/index.ts"],
+      "@predyxcom/partner-ui-kit/core": ["../src/core.ts"]
     }
   },
   "include": ["src", "test", "vite.config.ts"]

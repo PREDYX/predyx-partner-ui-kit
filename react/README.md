@@ -1,9 +1,9 @@
-# @predyx/partner-ui-kit-react
+# @predyxcom/partner-ui-kit-react
 
 React components, a provider and hooks for the [Predyx partner UI kit](../README.md). React 18 and 19, TypeScript types included, safe for server rendering (Next.js App and Pages Router, Remix, Vite SSR).
 
 ```sh
-npm install @predyx/partner-ui-kit @predyx/partner-ui-kit-react socket.io-client
+npm install @predyxcom/partner-ui-kit @predyxcom/partner-ui-kit-react socket.io-client
 ```
 
 `socket.io-client` is only needed for live prices. Your server must mount the SDK handler (see [What your server mounts](../README.md#what-your-server-mounts)); the components call it at `/predyx` unless you say otherwise.
@@ -95,7 +95,7 @@ All hooks return placeholders on the server and until the kit has loaded.
 // app/predyx.tsx
 'use client';
 import { io } from 'socket.io-client';
-import { PredyxProvider } from '@predyx/partner-ui-kit-react';
+import { PredyxProvider } from '@predyxcom/partner-ui-kit-react';
 import type { ReactNode } from 'react';
 
 const UNIT = { code: 'TIDE', satsPerUnit: 10 } as const;
@@ -128,7 +128,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
 // app/markets/[id]/page.tsx
 'use client';
 import { useParams, useRouter } from 'next/navigation';
-import { PredyxMarket, PredyxMarkets, useFormat, useOutcomePrice } from '@predyx/partner-ui-kit-react';
+import { PredyxMarket, PredyxMarkets, useFormat, useOutcomePrice } from '@predyxcom/partner-ui-kit-react';
 
 export default function MarketPage() {
   const { id } = useParams<{ id: string }>();
@@ -162,7 +162,7 @@ export default function MarketPage() {
 
 ```ts
 // app/api/predyx/[...path]/route.ts: the SDK handler (server only)
-import { PredyxClient, createHandler } from '@predyx/partner-sdk';
+import { PredyxClient, createHandler } from '@predyxcom/partner-sdk';
 import { getSessionUserId } from '@/lib/session'; // your own session
 
 const handle = createHandler({
@@ -194,7 +194,7 @@ In the Pages Router, put `<Predyx>` in `pages/_app.tsx`; the components need no 
 // src/main.tsx
 import { createRoot } from 'react-dom/client';
 import { io } from 'socket.io-client';
-import { PredyxBalance, PredyxMarkets, PredyxProvider } from '@predyx/partner-ui-kit-react';
+import { PredyxBalance, PredyxMarkets, PredyxProvider } from '@predyxcom/partner-ui-kit-react';
 
 const UNIT = { code: 'USD', symbol: '$', decimals: 2, satsPerUnit: async () => (await fetch('/rate')).text() };
 

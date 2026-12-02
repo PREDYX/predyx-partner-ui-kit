@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { FeedMode, Kit, Market, Me, MoneyOptions, Position, Prices } from '@predyx/partner-ui-kit';
+import type { FeedMode, Kit, Market, Me, MoneyOptions, Position, Prices } from '@predyxcom/partner-ui-kit';
 import { kitIfLoaded } from './kit.js';
 import { usePredyx } from './provider.js';
 

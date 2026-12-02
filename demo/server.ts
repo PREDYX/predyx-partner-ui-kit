@@ -11,7 +11,7 @@
  */
 import http from 'node:http';
 import { fileURLToPath } from 'node:url';
-import { createHandler, generateKeyPair, PredyxClient } from '@predyx/partner-sdk';
+import { createHandler, generateKeyPair, PredyxClient } from '@predyxcom/partner-sdk';
 import { Server } from 'socket.io';
 import { createServer as createVite } from 'vite';
 import { createDemoBridge } from './sim.ts';

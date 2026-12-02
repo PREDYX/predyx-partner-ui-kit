@@ -1,5 +1,5 @@
 /**
- * @predyx/partner-ui-kit-react: React components, a provider and hooks for the Predyx partner UI
+ * @predyxcom/partner-ui-kit-react: React components, a provider and hooks for the Predyx partner UI
  * kit. Server-rendering safe: nothing touches `window` at import time; the web components load in
  * the browser on first use.
  */

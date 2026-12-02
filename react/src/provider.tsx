@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from 'react';
-import type { ApiOptions, IoLike, Kit, KitOptions, PriceFormat, SiteEventsOption, StringOverrides, ThemeInput, UnitConfig } from '@predyx/partner-ui-kit';
+import type { ApiOptions, IoLike, Kit, KitOptions, PriceFormat, SiteEventsOption, StringOverrides, ThemeInput, UnitConfig } from '@predyxcom/partner-ui-kit';
 import { applyOptions, applyUserKey, isBrowser, kitIfLoaded, loadKit, setPendingOptions } from './kit.js';
 
 const useIsoLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
@@ -62,7 +62,7 @@ function fnId(f: (...a: unknown[]) => unknown): number {
 }
 
 /**
- * Configures the kit for everything inside it: calls `configure()` from `@predyx/partner-ui-kit`
+ * Configures the kit for everything inside it: calls `configure()` from `@predyxcom/partner-ui-kit`
  * in the browser (never on the server) and again when a prop changes. Keep object and function
  * props stable (module constants or useMemo / useCallback) so the kit is not reconfigured on
  * every render.

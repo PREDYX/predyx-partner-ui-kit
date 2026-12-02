@@ -310,7 +310,7 @@ const setup = `<section class="component" id="setup">
   <div class="doc"><p>Mount the SDK handler on your backend (the API key stays there; your session decides the user), load the kit, configure it once.</p></div>
   <pre class="code"><code>${esc(`// server (Node): app.use('/predyx', predyx.handler({ getUserId: (req) => req.session.userId }));
 
-import { configure } from '@predyx/partner-ui-kit';   // or <script type="module" src="predyx-ui-kit.bundle.js">
+import { configure } from '@predyxcom/partner-ui-kit';   // or <script type="module" src="predyx-ui-kit.bundle.js">
 configure({
   baseUrl: '/predyx',          // where you mounted the handler
   locale: 'en-GB',             // number and date formats

@@ -1,5 +1,5 @@
 {
-  "name": "@predyx/partner-ui-kit",
+  "name": "@predyxcom/partner-ui-kit",
   "version": "1.0.0",
   "description": "Drop-in Web Components for Predyx partner sites: market list, market page with live chart, trade panel, portfolio.",
   "type": "module",
@@ -50,7 +50,7 @@
     }
   },
   "devDependencies": {
-    "@predyx/partner-sdk": "file:../partner-sdk",
+    "@predyxcom/partner-sdk": "file:../partner-sdk",
     "@types/node": "22.20.3",
     "happy-dom": "21.0.4",
     "socket.io": "4.8.3",

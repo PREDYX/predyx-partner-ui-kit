@@ -1,5 +1,5 @@
 import { createElement, forwardRef, useCallback, useEffect, useLayoutEffect, useRef, type ForwardRefExoticComponent, type HTMLAttributes, type ReactNode, type Ref, type RefAttributes } from 'react';
-import type { ThemeInput } from '@predyx/partner-ui-kit';
+import type { ThemeInput } from '@predyxcom/partner-ui-kit';
 import { loadKit } from './kit.js';
 
 // useLayoutEffect warns during server rendering; it never runs there anyway.

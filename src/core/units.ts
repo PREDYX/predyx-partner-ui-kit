@@ -1,4 +1,4 @@
-import { DisplayUnit } from '@predyx/partner-sdk';
+import { DisplayUnit } from '@predyxcom/partner-sdk';
 
 /**
  * Display unit (design §20). Predyx counts sats only; the partner may show its users its own coin

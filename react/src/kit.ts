@@ -1,4 +1,4 @@
-import type { KitOptions } from '@predyx/partner-ui-kit';
+import type { KitOptions } from '@predyxcom/partner-ui-kit';
 
 /**
  * Loads the web-component kit in the browser only. Nothing here runs at import time, and the kit
@@ -6,10 +6,10 @@ import type { KitOptions } from '@predyx/partner-ui-kit';
  * browser, so server rendering (Next.js, Remix, Vite SSR) never touches it.
  *
  * Order matters: the elements start loading data as soon as they are registered, so the kit is
- * configured first (from `@predyx/partner-ui-kit/core`, which registers nothing) with the options
+ * configured first (from `@predyxcom/partner-ui-kit/core`, which registers nothing) with the options
  * of the `<PredyxProvider>` on the page, and only then are the elements registered.
  */
-export type KitModule = typeof import('@predyx/partner-ui-kit');
+export type KitModule = typeof import('@predyxcom/partner-ui-kit');
 
 let loading: Promise<KitModule> | null = null;
 let loaded: KitModule | null = null;
@@ -57,12 +57,12 @@ export function resetSession(userKey?: unknown): void {
 
 /** The kit module (loaded once; registers every `<predyx-*>` element). Rejects on the server. */
 export function loadKit(): Promise<KitModule> {
-  if (!isBrowser()) return Promise.reject(new Error('@predyx/partner-ui-kit runs in the browser only'));
-  loading ??= import('@predyx/partner-ui-kit/core')
+  if (!isBrowser()) return Promise.reject(new Error('@predyxcom/partner-ui-kit runs in the browser only'));
+  loading ??= import('@predyxcom/partner-ui-kit/core')
     .then((core) => {
       if (pending) applyOptions(core, pending.options, pending.key);
       if (pendingUser) core.setSessionUser(pendingUser.key);
-      return import('@predyx/partner-ui-kit');
+      return import('@predyxcom/partner-ui-kit');
     })
     .then((m) => (loaded = m));
   return loading;

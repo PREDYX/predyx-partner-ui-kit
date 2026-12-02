@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, render, renderHook, waitFor } from '@testing-library/react';
 import { createRef, type ReactNode } from 'react';
-import { getKit, resetKit } from '@predyx/partner-ui-kit/core';
-import type { Market, PredyxMarket as MarketEl, PredyxMarkets as MarketsEl, PredyxTrade as TradeEl } from '@predyx/partner-ui-kit';
+import { getKit, resetKit } from '@predyxcom/partner-ui-kit/core';
+import type { Market, PredyxMarket as MarketEl, PredyxMarkets as MarketsEl, PredyxTrade as TradeEl } from '@predyxcom/partner-ui-kit';
 import {
   PredyxMarket,
   PredyxMarkets,

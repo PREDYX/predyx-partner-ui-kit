@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { createTestBridge } from '@predyx/partner-sdk';
+import { createTestBridge } from '@predyxcom/partner-sdk';
 
 /**
  * Demo market simulator. The SDK's test bridge keeps balances, users and markets but does not

@@ -3,7 +3,7 @@ import { defineConfig } from 'vitest/config';
 
 // The SDK's main entry pulls in node:crypto (request signing). The browser only needs the
 // DisplayUnit class, which is dependency-free, so the bare specifier is pointed at that file.
-// Type imports from '@predyx/partner-sdk' are erased and still check against the full SDK.
+// Type imports from '@predyxcom/partner-sdk' are erased and still check against the full SDK.
 const sdkDisplayUnit = fileURLToPath(new URL('../partner-sdk/src/display-unit.ts', import.meta.url));
 const projectRoot = fileURLToPath(new URL('.', import.meta.url));
 const sdkRoot = fileURLToPath(new URL('../partner-sdk', import.meta.url));
@@ -14,7 +14,7 @@ export default defineConfig(({ mode }) => {
   // when opened straight from disk.
   const book = mode === 'book';
   return {
-    resolve: { alias: [{ find: /^@predyx\/partner-sdk$/, replacement: sdkDisplayUnit }] },
+    resolve: { alias: [{ find: /^@predyxcom\/partner-sdk$/, replacement: sdkDisplayUnit }] },
     server: { fs: { allow: [projectRoot, sdkRoot] } },
     build: {
       target: 'es2022',

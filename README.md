@@ -1,6 +1,6 @@
-# @predyx/partner-ui-kit
+# @predyxcom/partner-ui-kit
 
-Ready-made Web Components (custom elements) for Predyx partner sites: market lists and cards, a market page with a live chart, order book and trades, a trade panel, open orders, portfolio, balance, categories, transactions and notifications. They work in any page or framework; React has its own package, [`@predyx/partner-ui-kit-react`](react/README.md).
+Ready-made Web Components (custom elements) for Predyx partner sites: market lists and cards, a market page with a live chart, order book and trades, a trade panel, open orders, portfolio, balance, categories, transactions and notifications. They work in any page or framework; React has its own package, [`@predyxcom/partner-ui-kit-react`](react/README.md).
 
 - **Data and trades** go only to **your own server**, where you mount the SDK handler. The browser never holds an API key and never says which user it acts for: your session does.
 - **Live public prices** come from Predyx's price stream with a **publishable key**. Without it, or when the stream cannot be reached, the kit polls prices from your server.
@@ -24,18 +24,18 @@ A complete site built on the kit's web components and the SDK, to read and run l
 ## Install
 
 ```sh
-npm install @predyx/partner-ui-kit socket.io-client
+npm install @predyxcom/partner-ui-kit socket.io-client
 ```
 
 `socket.io-client` (`^4.7`) is optional: it is only needed for live prices. Lit is bundled as a dependency.
 
 ```js
-import '@predyx/partner-ui-kit'; // registers every <predyx-*> element
+import '@predyxcom/partner-ui-kit'; // registers every <predyx-*> element
 ```
 
-Without a bundler, use the all-in-one build in a module script: `@predyx/partner-ui-kit/bundle` (file `dist/predyx-ui-kit.bundle.js`).
+Without a bundler, use the all-in-one build in a module script: `@predyxcom/partner-ui-kit/bundle` (file `dist/predyx-ui-kit.bundle.js`).
 
-`@predyx/partner-ui-kit/core` exports `configure()`, the request layer, the price feed, formatting and the types **without** registering any element (for code that configures the kit before the elements load, or uses only the data layer).
+`@predyxcom/partner-ui-kit/core` exports `configure()`, the request layer, the price feed, formatting and the types **without** registering any element (for code that configures the kit before the elements load, or uses only the data layer).
 
 ## What your server mounts
 
@@ -43,7 +43,7 @@ The kit calls one route prefix on your own origin, by default `/predyx`. Mount t
 
 ```js
 import express from 'express';
-import { PredyxClient, expressHandler } from '@predyx/partner-sdk';
+import { PredyxClient, expressHandler } from '@predyxcom/partner-sdk';
 
 const predyx = new PredyxClient({ keyId: process.env.PREDYX_KEY_ID, privateKey: process.env.PREDYX_PRIVATE_KEY });
 const app = express();
@@ -78,7 +78,7 @@ Call `configure()` once at start-up (calling it again updates every element on t
 
 ```js
 import { io } from 'socket.io-client';
-import { configure } from '@predyx/partner-ui-kit';
+import { configure } from '@predyxcom/partner-ui-kit';
 
 configure({
   baseUrl: '/predyx',
@@ -116,7 +116,7 @@ Without JavaScript, `<predyx-config>` takes the same settings as attributes: `ba
 The kit keeps the signed-in user's reads (balance, positions, orders, transactions, notifications) and one per-user event connection (`GET <baseUrl>/events`). When the user on your site changes without a page load (sign-out, another sign-in, an account switcher in a single-page app), tell the kit:
 
 ```js
-import { resetSession, setSessionUser } from '@predyx/partner-ui-kit';
+import { resetSession, setSessionUser } from '@predyxcom/partner-ui-kit';
 
 await signOut(); // your own call; your session cookie changes
 resetSession(); // or resetSession(newUserId), or resetSession(null) when signed out
@@ -259,7 +259,7 @@ A complete page that shows one market's live chance, updating from the stream (o
 
     <script type="module">
       import { io } from 'socket.io-client';
-      import { configure, getKit, formatPrice } from '@predyx/partner-ui-kit';
+      import { configure, getKit, formatPrice } from '@predyxcom/partner-ui-kit';
 
       const MARKET = '11111111-1111-4111-8111-111111111111';
       configure({
@@ -305,8 +305,8 @@ vue({ template: { compilerOptions: { isCustomElement: (tag) => tag.startsWith('p
 
 ```vue
 <script setup>
-import '@predyx/partner-ui-kit';
-import { configure } from '@predyx/partner-ui-kit/core';
+import '@predyxcom/partner-ui-kit';
+import { configure } from '@predyxcom/partner-ui-kit/core';
 configure({ baseUrl: '/predyx' });
 const props = defineProps({ marketId: String });
 </script>
@@ -330,8 +330,8 @@ and Safari (Safari 16.4+, iOS 16.4+). Internet Explorer and old Edge are not sup
 
 | Package | Works with |
 |---|---|
-| `@predyx/partner-ui-kit` 1.x | `@predyx/partner-sdk` 1.x on your server (the handler the kit calls), `socket.io-client` ^4.7 (optional, live prices) |
-| `@predyx/partner-ui-kit-react` 1.x | `@predyx/partner-ui-kit` 1.x, React 18 or 19 |
+| `@predyxcom/partner-ui-kit` 1.x | `@predyxcom/partner-sdk` 1.x on your server (the handler the kit calls), `socket.io-client` ^4.7 (optional, live prices) |
+| `@predyxcom/partner-ui-kit-react` 1.x | `@predyxcom/partner-ui-kit` 1.x, React 18 or 19 |
 
 The kit follows semantic versioning: a minor release adds elements or options, a patch release
 fixes behaviour; anything that would break a page waits for the next major version. Changes are
